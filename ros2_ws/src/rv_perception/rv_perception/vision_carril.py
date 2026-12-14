@@ -65,7 +65,7 @@ class ParametrosPercepcion:
     gauss_kernel_px: int          # lado del núcleo gaussiano (px, impar)
     gauss_sigma: float            # sigma gaussiano (px); 0 = lo calcula OpenCV
     metodo_umbral: str            # "otsu" | "adaptativo"
-    otsu_umbral_min: int          # umbral de Otsu mínimo (0-255); por debajo = ROI sin líneas
+    otsu_contraste_min: int       # contraste mínimo entre clases de Otsu (niveles 0-255); por debajo = ROI sin líneas
     adapt_bloque_px: int          # lado del bloque del umbral adaptativo (px, impar)
     adapt_c: float                # constante restada a la media local (niveles de gris)
     morf_kernel_px: int           # lado del kernel morfológico (px)
@@ -90,7 +90,8 @@ class ResultadoPercepcion:
     error: error lateral normalizado en [-1, 1] (adimensional). pista_valida: hay franjas válidas suficientes.
     centros_px: centro del carril por franja (px en la imagen completa) o None. lineas_por_franja: (x_izq, x_der)
     por franja (px) con None si falta. umbral_usado: umbral de binarización (Otsu) o None. n_franjas_validas: franjas
-    con medida.
+    con medida. contraste: diferencia de medias entre las dos clases de Otsu en la ROI (niveles de gris 0-255; 0 si
+    una clase está vacía) o None si no se midió.
     """
     error: float
     pista_valida: bool
@@ -98,6 +99,7 @@ class ResultadoPercepcion:
     lineas_por_franja: Tuple[Tuple[Optional[float], Optional[float]], ...]
     umbral_usado: Optional[float]
     n_franjas_validas: int
+    contraste: Optional[float] = None
 
 
 def _es_impar_positivo(valor: int, minimo: int) -> bool:
@@ -120,8 +122,8 @@ def _validar_basicos(p: ParametrosPercepcion) -> None:
         raise ValueError(f"adapt_bloque_px={p.adapt_bloque_px} debe ser un entero impar >= {MIN_BLOQUE_ADAPTATIVO_PX}")
     if p.morf_kernel_px < MIN_KERNEL_PX or p.morf_iteraciones < 1:
         raise ValueError("morf_kernel_px y morf_iteraciones deben ser >= 1")
-    if not 0 <= p.sat_max <= MAX_UINT8 or not 0 <= p.otsu_umbral_min <= MAX_UINT8:
-        raise ValueError(f"sat_max y otsu_umbral_min deben estar en [0, {MAX_UINT8}]")
+    if not 0 <= p.sat_max <= MAX_UINT8 or not 0 <= p.otsu_contraste_min <= MAX_UINT8:
+        raise ValueError(f"sat_max y otsu_contraste_min deben estar en [0, {MAX_UINT8}]")
     if not 0.0 <= p.roi_fila_sup_frac < p.roi_fila_inf_frac <= 1.0:
         raise ValueError("se exige 0 <= roi_fila_sup_frac < roi_fila_inf_frac <= 1")
     if p.n_franjas < 1 or len(p.pesos_franjas) != p.n_franjas:
@@ -194,23 +196,43 @@ def suavizar(img: np.ndarray, p: ParametrosPercepcion) -> np.ndarray:
     return cv2.GaussianBlur(img, (p.gauss_kernel_px, p.gauss_kernel_px), p.gauss_sigma)
 
 
-def binarizar(img: np.ndarray, p: ParametrosPercepcion) -> Tuple[np.ndarray, Optional[float]]:
-    """Binariza (blanco = MAX_UINT8) con Otsu o umbral adaptativo gaussiano.
+def medir_contraste_otsu(img: np.ndarray) -> Tuple[float, float, np.ndarray]:
+    """Aplica Otsu y mide el contraste entre sus dos clases (AUD-OT02 H-01).
 
-    Con Otsu, si el umbral calculado es menor que ``otsu_umbral_min`` la región no tiene líneas (Otsu sobre ruido
-    daría falsos blancos) y se devuelve una imagen vacía. Entradas: imagen uint8 y parámetros. Salida: (imagen
-    binaria uint8, umbral usado en niveles de gris o None para el adaptativo).
+    contraste = mu_blanco − mu_negro, con mu_blanco la media de los píxeles > umbral y mu_negro la de los ≤ umbral.
+    Con líneas el contraste es alto (95-153 niveles medidos en la ROI); con solo piso, Otsu parte el ruido y el
+    contraste es de 1-2 niveles, sea cual sea el nivel del piso. Entradas: imagen uint8 de un canal (ROI suavizada).
+    Salida: (umbral de Otsu en niveles de gris, contraste en niveles de gris —0 si una clase está vacía—, imagen
+    binaria de Otsu uint8 con blanco = MAX_UINT8).
     """
+    umbral, binaria = cv2.threshold(img, 0, MAX_UINT8, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    blancos = img[img > umbral]
+    negros = img[img <= umbral]
+    if blancos.size == 0 or negros.size == 0:
+        return float(umbral), 0.0, binaria
+    return float(umbral), float(blancos.mean()) - float(negros.mean()), binaria
+
+
+def binarizar(img: np.ndarray, p: ParametrosPercepcion) -> Tuple[np.ndarray, Optional[float], float]:
+    """Binariza (blanco = MAX_UINT8) con Otsu o umbral adaptativo gaussiano, con criterio de "sin líneas".
+
+    Ambos métodos comparten el mismo criterio (AUD-OT02 H-01): se calcula Otsu sobre la ROI y, si alguna clase está
+    vacía o el contraste entre clases es menor que ``otsu_contraste_min``, la región no tiene líneas y se devuelve
+    una imagen vacía (binarizar ruido daría falsos blancos). Con ``adaptativo`` el Otsu solo sirve para medir el
+    contraste; la imagen sale del umbral adaptativo. Entradas: imagen uint8 y parámetros. Salida: (imagen binaria
+    uint8, umbral de Otsu usado en niveles de gris o None para el adaptativo, contraste medido en niveles de gris).
+    """
+    if p.metodo_umbral not in METODOS_UMBRAL:
+        raise ValueError(f"metodo_umbral '{p.metodo_umbral}' inválido")
+    umbral, contraste, binaria_otsu = medir_contraste_otsu(img)
+    umbral_usado = umbral if p.metodo_umbral == "otsu" else None
+    if contraste < p.otsu_contraste_min:
+        return np.zeros_like(img), umbral_usado, contraste
     if p.metodo_umbral == "otsu":
-        umbral, binaria = cv2.threshold(img, 0, MAX_UINT8, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        if umbral < p.otsu_umbral_min:
-            return np.zeros_like(img), float(umbral)
-        return binaria, float(umbral)
-    if p.metodo_umbral == "adaptativo":
-        binaria = cv2.adaptiveThreshold(img, MAX_UINT8, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY,
-                                        p.adapt_bloque_px, p.adapt_c)
-        return binaria, None
-    raise ValueError(f"metodo_umbral '{p.metodo_umbral}' inválido")
+        return binaria_otsu, umbral_usado, contraste
+    binaria = cv2.adaptiveThreshold(img, MAX_UINT8, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY,
+                                    p.adapt_bloque_px, p.adapt_c)
+    return binaria, umbral_usado, contraste
 
 
 def morfologia(binaria: np.ndarray, p: ParametrosPercepcion) -> np.ndarray:
@@ -333,19 +355,21 @@ def procesar_cuadro(bgr: np.ndarray, estado_previo: Optional[ResultadoPercepcion
     """Pipeline completo de un cuadro: canal → gaussiano → ROI → binarización → morfología → error.
 
     La ROI se recorta antes de binarizar para que Otsu vea solo la región de líneas (y cueste menos). Entradas:
-    cuadro BGR uint8, resultado previo o None, parámetros. Salida: ResultadoPercepcion con ``umbral_usado``.
+    cuadro BGR uint8, resultado previo o None, parámetros. Salida: ResultadoPercepcion con ``umbral_usado`` y
+    ``contraste`` (niveles de gris).
     """
     suave = suavizar(convertir_canal(bgr, p), p)
     roi, fila_offset = extraer_roi(suave, p)
-    binaria, umbral = binarizar(roi, p)
+    binaria, umbral, contraste = binarizar(roi, p)
     res = calcular_error(morfologia(binaria, p), fila_offset, bgr.shape[0], estado_previo, p)
     return ResultadoPercepcion(error=res.error, pista_valida=res.pista_valida, centros_px=res.centros_px,
                                lineas_por_franja=res.lineas_por_franja, umbral_usado=umbral,
-                               n_franjas_validas=res.n_franjas_validas)
+                               n_franjas_validas=res.n_franjas_validas, contraste=contraste)
 
 
 def dibujar_depuracion(bgr: np.ndarray, resultado: ResultadoPercepcion, p: ParametrosPercepcion) -> np.ndarray:
-    """Dibuja ROI, franjas, líneas, centro estimado, centro de imagen y el texto ``e=+0,23 valida=1 nlin=2/1/2``.
+    """Dibuja ROI, franjas, líneas, centro estimado, centro de imagen y el texto ``e=+0,23 valida=1 nlin=2/1/2 c=121``
+    (``c`` = contraste de Otsu en niveles de gris, ``c=--`` si no se midió).
 
     Entradas: cuadro BGR uint8, resultado y parámetros. Salida: copia BGR uint8 anotada (no modifica la entrada).
     """
@@ -366,7 +390,9 @@ def dibujar_depuracion(bgr: np.ndarray, resultado: ResultadoPercepcion, p: Param
         if x_c is not None:
             cv2.drawMarker(img, (int(x_c), y_c), COLOR_CENTRO_EST, cv2.MARKER_CROSS, RADIO_MARCA * MITAD, GROSOR_LINEA)
         nlin.append(str((x_izq is not None) + (x_der is not None)))
-    texto = f"e={resultado.error:+.2f} valida={int(resultado.pista_valida)} nlin={SEPARADOR_NLIN.join(nlin)}"
+    contraste = "--" if resultado.contraste is None else f"{resultado.contraste:.0f}"
+    texto = (f"e={resultado.error:+.2f} valida={int(resultado.pista_valida)} nlin={SEPARADOR_NLIN.join(nlin)} "
+             f"c={contraste}")
     color_texto = COLOR_TEXTO if resultado.pista_valida else COLOR_TEXTO_INVALIDO
     cv2.putText(img, texto.replace(".", ","), POS_TEXTO, cv2.FONT_HERSHEY_SIMPLEX, ESCALA_TEXTO, color_texto,
                 GROSOR_LINEA, cv2.LINE_AA)

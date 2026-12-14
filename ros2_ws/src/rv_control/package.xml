@@ -4,7 +4,7 @@
   <name>rv_control</name>
   <version>0.1.0</version>
   <description>Decisión y control del proyecto Robot-Vision (punto de partida: nodo de ejemplo que publica en /cmd_vel)</description>
-  <maintainer email="equipo@ejemplo.edu">Equipo (complete con sus datos)</maintainer>
+  <maintainer email="jvizcainog@est.ups.edu.ec">Jorge Vizcaino</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>

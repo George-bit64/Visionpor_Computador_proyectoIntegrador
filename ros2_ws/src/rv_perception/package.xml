@@ -4,7 +4,7 @@
   <name>rv_perception</name>
   <version>0.1.0</version>
   <description>Percepción visual del proyecto Robot-Vision (nodo_percepcion: error lateral por visión; visor_camara: ejemplo docente)</description>
-  <maintainer email="equipo@ejemplo.edu">Equipo (complete con sus datos)</maintainer>
+  <maintainer email="jvizcainog@est.ups.edu.ec">Jorge Vizcaino</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

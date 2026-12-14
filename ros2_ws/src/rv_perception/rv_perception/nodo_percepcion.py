@@ -46,7 +46,7 @@ TIPOS: Dict[str, Parameter.Type] = {
     "gauss_kernel_px": Parameter.Type.INTEGER,
     "gauss_sigma": Parameter.Type.DOUBLE,
     "metodo_umbral": Parameter.Type.STRING,
-    "otsu_umbral_min": Parameter.Type.INTEGER,
+    "otsu_contraste_min": Parameter.Type.INTEGER,
     "adapt_bloque_px": Parameter.Type.INTEGER,
     "adapt_c": Parameter.Type.DOUBLE,
     "morf_kernel_px": Parameter.Type.INTEGER,
@@ -122,14 +122,19 @@ class NodoPercepcion(Node):
         self.n_entrada = 0
         self.n_procesados = 0
         self.n_validos = 0
-        self.tiempos_ms: List[float] = []
+        self.t_total_ms: List[float] = []      # desde la entrada al callback hasta publicar /rv/pista_valida
+        self.t_vision_ms: List[float] = []     # solo vc.procesar_cuadro
+        self.contrastes: List[float] = []      # contraste de Otsu por cuadro (niveles de gris)
         self.t_ini = time.perf_counter()
 
     def al_recibir(self, msg: Image) -> None:
         """Procesa un cuadro y publica error, validez y (opcional) la imagen de depuración.
 
         Entrada: sensor_msgs/Image. Salida: ninguna (publica). Los errores de cv_bridge se registran sin matar el nodo.
+        ``t_total`` va desde la entrada al callback (antes de ``imgmsg_to_cv2``) hasta publicar ``/rv/pista_valida``;
+        ``t_vision`` es solo ``procesar_cuadro``. La depuración se publica después y queda fuera de ambos (AUD-OT02 H-05).
         """
+        t_entrada = time.perf_counter()
         self.n_entrada += 1
         try:
             bgr = self.puente.imgmsg_to_cv2(msg, desired_encoding="bgr8")
@@ -139,11 +144,13 @@ class NodoPercepcion(Node):
         if not self.validado_con_imagen:
             vc.validar_parametros(self.p, bgr.shape[1], bgr.shape[0])
             self.validado_con_imagen = True
-        t0 = time.perf_counter()
+        t_ini_vision = time.perf_counter()
         resultado = vc.procesar_cuadro(bgr, self.previo, self.p)
+        t_fin_vision = time.perf_counter()
         self.previo = resultado
         self.pub_error.publish(Float32(data=resultado.error))
         self.pub_valida.publish(Bool(data=resultado.pista_valida))
+        t_publicado = time.perf_counter()
         if self.publicar_depuracion:
             try:
                 salida = self.puente.cv2_to_imgmsg(vc.dibujar_depuracion(bgr, resultado, self.p), encoding="bgr8")
@@ -151,21 +158,30 @@ class NodoPercepcion(Node):
                 self.pub_depuracion.publish(salida)
             except CvBridgeError as exc:
                 self.get_logger().error(f"cv_bridge no pudo publicar la depuración: {exc}")
-        self.tiempos_ms.append((time.perf_counter() - t0) * MS_POR_S)
+        self.t_total_ms.append((t_publicado - t_entrada) * MS_POR_S)
+        self.t_vision_ms.append((t_fin_vision - t_ini_vision) * MS_POR_S)
+        if resultado.contraste is not None:
+            self.contrastes.append(resultado.contraste)
         self.n_procesados += 1
         self.n_validos += int(resultado.pista_valida)
 
+    @staticmethod
+    def _p95(valores: List[float]) -> float:
+        """Percentil 95 de una lista no vacía. Entrada: valores (cualquier unidad). Salida: valor en la misma unidad."""
+        ordenados = sorted(valores)
+        return ordenados[min(len(ordenados) - 1, int(PERCENTIL_P95 * len(ordenados)))]
+
     def informar(self) -> None:
-        """Registra FPS de entrada y procesados, tiempo medio y p95 (ms) y % de cuadros con pista válida."""
+        """Registra FPS, media y p95 de t_total y t_vision (ms), contraste mín./medio y % de pista válida."""
         dt = time.perf_counter() - self.t_ini
         if self.n_procesados == 0:
             self.get_logger().warn("Aún no se procesan cuadros: ¿está corriendo la simulación?")
         else:
-            ordenados = sorted(self.tiempos_ms)
-            p95 = ordenados[min(len(ordenados) - 1, int(PERCENTIL_P95 * len(ordenados)))]
             self.get_logger().info(
                 f"FPS entrada={self.n_entrada / dt:.1f} procesados={self.n_procesados / dt:.1f} "
-                f"proceso medio={statistics.fmean(self.tiempos_ms):.2f} ms p95={p95:.2f} ms "
+                f"t_total media={statistics.fmean(self.t_total_ms):.2f} ms p95={self._p95(self.t_total_ms):.2f} ms | "
+                f"t_vision media={statistics.fmean(self.t_vision_ms):.2f} ms p95={self._p95(self.t_vision_ms):.2f} ms | "
+                f"contraste min={min(self.contrastes):.1f} medio={statistics.fmean(self.contrastes):.1f} niveles | "
                 f"pista válida={PORCENTAJE * self.n_validos / self.n_procesados:.1f} %")
         self._reiniciar_contadores()
 

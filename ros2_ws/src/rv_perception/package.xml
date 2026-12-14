@@ -3,13 +3,19 @@
 <package format="3">
   <name>rv_perception</name>
   <version>0.1.0</version>
-  <description>Percepción visual del proyecto Robot-Vision (punto de partida: nodo de ejemplo que lee la cámara)</description>
-  <maintainer email="equipo@ejemplo.edu">Equipo (complete con sus datos)</maintainer>
+  <description>Percepción visual del proyecto Robot-Vision (nodo_percepcion: error lateral por visión; visor_camara: ejemplo docente)</description>
+  <maintainer email="jvizcainog@est.ups.edu.ec">Jorge Vizcaino</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>rv_gazebo</exec_depend>
+  <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

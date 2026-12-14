@@ -1,8 +1,7 @@
 <?xml version="1.0" ?>
 <!-- Vehículo diferencial Robot-Vision del entorno base. Medidas de REFERENCIA, a ajustar al diseño de su equipo:
        chasis 20 × 11 × 4 cm; ruedas de 3,3 cm de radio separadas 14 cm (ancho total ≈ 16,5 cm); dos ruedas locas;
-       cámara frontal GENÉRICA a 15 cm del suelo, inclinada 30° hacia abajo, 60° de campo horizontal, 320 × 240 a 30 Hz.
-       La altura, la inclinación y el campo de visión de la cámara son decisiones de diseño de su equipo (Hito 1).
+       cámara frontal a 24 cm del suelo, inclinada 25° hacia abajo, 80° de campo horizontal, 320 × 240 a 30 Hz (OT-02).
      Tópicos de Gazebo que crea (el puente rv_gazebo/config/puente.yaml los pasa a ROS2):
        /cmd_vel (entrada), /odom (odometría de las ruedas), /camera (imagen),
        /world/<mundo>/model/<nombre>/joint_state y /model/<nombre>/odometry (OdometryPublisher: pose REAL del
@@ -60,9 +59,14 @@
       <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
     </joint>
 
-    <!-- Cámara: <pose> x y z roll pitch yaw (m y rad). Altura 15 cm, inclinada 30° (0,5236 rad) hacia abajo -->
+    <!-- Cámara: <pose> x y z roll pitch yaw (m y rad). OT-02 (G-01, G-02, G-03): lente a 0,24 m del suelo, inclinada
+         0,436 rad (25°) hacia abajo (pitch positivo = rotación sobre +Y = hacia abajo), campo horizontal 1,396 rad (80°).
+         Los enlaces son hermanos (su <pose> es relativa al modelo, no al chasis) y el modelo se incluye en z = 0:
+         altura lente = z_modelo + z_camara = 0 + 0,24 = 0,24 m (OT-02). El <sensor> no tiene <pose>: la lente está en el
+         origen del enlace. x = 0,09 m: la lente queda 0,01 m detrás del borde frontal del chasis (x = 0,10 m); y = 0:
+         sobre el eje longitudinal, sin sesgo en el error lateral. -->
     <link name="camara">
-      <pose>0.09 0 0.15 0 0.5236 0</pose>
+      <pose>0.09 0 0.24 0 0.436 0</pose>
       <inertial><mass>0.02</mass><inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
       <visual name="vis"><geometry><box><size>0.02 0.03 0.02</size></box></geometry>
         <material><ambient>0.2 0.2 0.2 1</ambient><diffuse>0.2 0.2 0.2 1</diffuse></material></visual>
@@ -71,17 +75,21 @@
         <update_rate>30</update_rate>
         <always_on>true</always_on>
         <camera>
-          <horizontal_fov>1.0472</horizontal_fov>
+          <horizontal_fov>1.396</horizontal_fov>
           <image><width>320</width><height>240</height><format>R8G8B8</format></image>
           <clip><near>0.02</near><far>20</far></clip>
         </camera>
       </sensor>
     </link>
-    <!-- Mástil: detrás de la cámara y por debajo de ella, para que no entre en su campo de visión -->
+    <!-- Mástil (OT-02): cilindro de radio 0,005 m y largo 0,16 m centrado en z = 0,145 m (OT-02: parte baja 0,065 m = cara
+         superior del chasis; tope 0,225 m = 0,015 m bajo la lente a 0,24 m, margen exigido ≥ 0,01 m). En x = 0,07 m su cara
+         frontal (x = 0,075 m) queda 0,015 m detrás de la lente (x = 0,09 m): fuera del campo de visión (detrás del plano
+         de la lente). Inercia del cilindro macizo de 0,01 kg: ixx = iyy = m(3r² + l²)/12, izz = m r²/2. -->
     <link name="mastil">
-      <pose>0.07 0 0.100 0 0 0</pose>
-      <inertial><mass>0.01</mass><inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
-      <visual name="vis"><geometry><cylinder><radius>0.005</radius><length>0.07</length></cylinder></geometry></visual>
+      <pose>0.07 0 0.145 0 0 0</pose>
+      <inertial><mass>0.01</mass><inertia><ixx>2.14e-5</ixx><iyy>2.14e-5</iyy><izz>1.25e-7</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+      <collision name="mastil"><geometry><cylinder><radius>0.005</radius><length>0.16</length></cylinder></geometry></collision>
+      <visual name="mastil"><geometry><cylinder><radius>0.005</radius><length>0.16</length></cylinder></geometry></visual>
     </link>
     <joint name="fija_mastil" type="fixed"><parent>chasis</parent><child>mastil</child></joint>
     <joint name="fija_camara" type="fixed"><parent>chasis</parent><child>camara</child></joint>

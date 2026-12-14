@@ -90,6 +90,16 @@
       <inertial><mass>0.01</mass><inertia><ixx>2.14e-5</ixx><iyy>2.14e-5</iyy><izz>1.25e-7</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
       <collision name="mastil"><geometry><cylinder><radius>0.005</radius><length>0.16</length></cylinder></geometry></collision>
       <visual name="mastil"><geometry><cylinder><radius>0.005</radius><length>0.16</length></cylinder></geometry></visual>
+      <!-- Soporte de la cámara (OT-02b C-06, AUD-OT02 H-07): caja de 0,015 × 0,010 × 0,015 m que une el tope del mástil
+           (x = 0,07 m, z = 0,225 m) con la cara trasera del cuerpo de la cámara (x = 0,08 m, z = 0,23-0,25 m).
+           Centro en el mundo (0,0725; 0; 0,2275) m = (0,0025; 0; 0,0825) m en el enlace del mástil (su pose es
+           0,07; 0; 0,145). Ocupa x = 0,065-0,080 m: entero DETRÁS del plano de la lente (x = 0,09 m), fuera del campo
+           de visión. Sin masa propia: la inercia del enlace no cambia. -->
+      <collision name="soporte_camara"><pose>0.0025 0 0.0825 0 0 0</pose>
+        <geometry><box><size>0.015 0.010 0.015</size></box></geometry></collision>
+      <visual name="soporte_camara"><pose>0.0025 0 0.0825 0 0 0</pose>
+        <geometry><box><size>0.015 0.010 0.015</size></box></geometry>
+        <material><ambient>0.2 0.2 0.2 1</ambient><diffuse>0.2 0.2 0.2 1</diffuse></material></visual>
     </link>
     <joint name="fija_mastil" type="fixed"><parent>chasis</parent><child>mastil</child></joint>
     <joint name="fija_camara" type="fixed"><parent>chasis</parent><child>camara</child></joint>

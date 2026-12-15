@@ -56,7 +56,8 @@ TIPOS: Dict[str, Parameter.Type] = {
     "n_franjas": Parameter.Type.INTEGER,
     "pesos_franjas": Parameter.Type.DOUBLE_ARRAY,
     "area_min_frac": Parameter.Type.DOUBLE,
-    "tolerancia_ancho_frac": Parameter.Type.DOUBLE,
+    "sep_par_min_frac": Parameter.Type.DOUBLE,
+    "sep_par_max_frac": Parameter.Type.DOUBLE,
     "min_franjas_validas": Parameter.Type.INTEGER,
     "periodo_log_s": Parameter.Type.DOUBLE,
 }
@@ -84,6 +85,7 @@ class NodoPercepcion(Node):
 
         self.puente = CvBridge()
         self.previo: Optional[vc.ResultadoPercepcion] = None
+        self.lado_previo: List[Optional[bool]] = [None] * self.p.n_franjas   # True = respaldo izquierdo, None = sin respaldo
         self.validado_con_imagen = False
         self._reiniciar_contadores()
 
@@ -125,6 +127,10 @@ class NodoPercepcion(Node):
         self.t_total_ms: List[float] = []      # desde la entrada al callback hasta publicar /rv/pista_valida
         self.t_vision_ms: List[float] = []     # solo vc.procesar_cuadro
         self.contrastes: List[float] = []      # contraste de Otsu por cuadro (niveles de gris)
+        self.n_franjas_par = 0                 # franjas con las dos líneas (AUD-OT02b H-10)
+        self.n_franjas_una = 0                 # franjas con una sola línea (respaldo)
+        self.n_franjas_total = 0               # franjas evaluadas en el periodo
+        self.cambios_lado = 0                  # cambios izq↔der del respaldo entre cuadros consecutivos
         self.t_ini = time.perf_counter()
 
     def al_recibir(self, msg: Image) -> None:
@@ -164,6 +170,27 @@ class NodoPercepcion(Node):
             self.contrastes.append(resultado.contraste)
         self.n_procesados += 1
         self.n_validos += int(resultado.pista_valida)
+        self._contar_franjas(resultado)
+
+    def _contar_franjas(self, resultado: vc.ResultadoPercepcion) -> None:
+        """Acumula la evidencia dinámica de H-10: franjas con par, con una línea y cambios de lado del respaldo.
+
+        Entrada: resultado del cuadro. Salida: ninguna. Un cambio de lado es que, en la misma franja, el respaldo de
+        una sola línea pase de izquierda a derecha (o al revés) entre dos cuadros consecutivos con respaldo.
+        """
+        for i, (x_izq, x_der) in enumerate(resultado.lineas_por_franja):
+            self.n_franjas_total += 1
+            if x_izq is not None and x_der is not None:
+                self.n_franjas_par += 1
+                lado = None
+            elif x_izq is not None or x_der is not None:
+                self.n_franjas_una += 1
+                lado = x_izq is not None
+            else:
+                lado = None
+            if lado is not None and self.lado_previo[i] is not None and lado != self.lado_previo[i]:
+                self.cambios_lado += 1
+            self.lado_previo[i] = lado
 
     @staticmethod
     def _p95(valores: List[float]) -> float:
@@ -172,7 +199,7 @@ class NodoPercepcion(Node):
         return ordenados[min(len(ordenados) - 1, int(PERCENTIL_P95 * len(ordenados)))]
 
     def informar(self) -> None:
-        """Registra FPS, media y p95 de t_total y t_vision (ms), contraste mín./medio y % de pista válida."""
+        """Registra FPS, media y p95 de t_total y t_vision (ms), contraste, % de pista válida y contadores de H-10."""
         dt = time.perf_counter() - self.t_ini
         if self.n_procesados == 0:
             self.get_logger().warn("Aún no se procesan cuadros: ¿está corriendo la simulación?")
@@ -182,7 +209,10 @@ class NodoPercepcion(Node):
                 f"t_total media={statistics.fmean(self.t_total_ms):.2f} ms p95={self._p95(self.t_total_ms):.2f} ms | "
                 f"t_vision media={statistics.fmean(self.t_vision_ms):.2f} ms p95={self._p95(self.t_vision_ms):.2f} ms | "
                 f"contraste min={min(self.contrastes):.1f} medio={statistics.fmean(self.contrastes):.1f} niveles | "
-                f"pista válida={PORCENTAJE * self.n_validos / self.n_procesados:.1f} %")
+                f"pista válida={PORCENTAJE * self.n_validos / self.n_procesados:.1f} % | "
+                f"franjas con par={PORCENTAJE * self.n_franjas_par / self.n_franjas_total:.1f} % "
+                f"con una línea={PORCENTAJE * self.n_franjas_una / self.n_franjas_total:.1f} % "
+                f"cambios de lado del respaldo={self.cambios_lado}")
         self._reiniciar_contadores()
 
 

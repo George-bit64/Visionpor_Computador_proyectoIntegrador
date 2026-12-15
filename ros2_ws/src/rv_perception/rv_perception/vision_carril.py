@@ -25,13 +25,14 @@ MITAD = 2                        # divisor para obtener mitades (centro de image
 MEDIO_PIXEL = 0.5                # desplazamiento del centro del píxel respecto de su borde (px)
 ERROR_NEUTRO = 0.0               # error publicado mientras no haya ninguna medida válida previa
 ERROR_MAX = 1.0                  # saturación del error normalizado
+RAZON_IDEAL = 1.0                # razón separación/esperada de un par perfecto
 CONECTIVIDAD = 8                 # vecindad de las componentes conexas
 MIN_KERNEL_PX = 1                # menor tamaño de kernel admitido (px)
 MIN_BLOQUE_ADAPTATIVO_PX = 3     # menor bloque del umbral adaptativo admitido por OpenCV (px)
 INDICE_S = 1                     # índice del canal S en una imagen HSV
 INDICE_V = 2                     # índice del canal V en una imagen HSV
 CANALES = ("gris", "v", "v_baja_sat")
-METODOS_UMBRAL = ("otsu", "adaptativo")
+UMBRALES_ADMITIDOS = ("otsu", "adaptativo")
 
 # Constantes de dibujo de la imagen de depuración (BGR y píxeles)
 COLOR_ROI = (0, 255, 0)
@@ -75,7 +76,8 @@ class ParametrosPercepcion:
     n_franjas: int                # franjas horizontales de la ROI
     pesos_franjas: Tuple[float, ...]  # pesos de lejana a cercana, longitud n_franjas
     area_min_frac: float          # fracción del área esperada de línea para aceptar una componente
-    tolerancia_ancho_frac: float  # tolerancia relativa de la separación del par de líneas
+    sep_par_min_frac: float       # razón mínima separación/esperada para aceptar un par de líneas (< 1)
+    sep_par_max_frac: float       # razón máxima separación/esperada para aceptar un par de líneas (> 1)
     min_franjas_validas: int      # franjas con medida necesarias para declarar pista válida
 
     def __post_init__(self):
@@ -114,8 +116,8 @@ def _validar_basicos(p: ParametrosPercepcion) -> None:
     """
     if p.canal not in CANALES:
         raise ValueError(f"canal '{p.canal}' inválido; use uno de {CANALES}")
-    if p.metodo_umbral not in METODOS_UMBRAL:
-        raise ValueError(f"metodo_umbral '{p.metodo_umbral}' inválido; use uno de {METODOS_UMBRAL}")
+    if p.metodo_umbral not in UMBRALES_ADMITIDOS:
+        raise ValueError(f"metodo_umbral '{p.metodo_umbral}' inválido; use uno de {UMBRALES_ADMITIDOS}")
     if not _es_impar_positivo(p.gauss_kernel_px, MIN_KERNEL_PX):
         raise ValueError(f"gauss_kernel_px={p.gauss_kernel_px} debe ser un entero impar positivo")
     if not _es_impar_positivo(p.adapt_bloque_px, MIN_BLOQUE_ADAPTATIVO_PX):
@@ -134,8 +136,11 @@ def _validar_basicos(p: ParametrosPercepcion) -> None:
         raise ValueError("min_franjas_validas debe estar entre 1 y n_franjas")
     if min(p.camara_altura_m, p.camara_hfov_rad, p.ancho_carril_m, p.ancho_linea_m) <= 0.0:
         raise ValueError("altura, hfov, ancho de carril y ancho de línea deben ser positivos")
-    if p.area_min_frac <= 0.0 or p.tolerancia_ancho_frac <= 0.0:
-        raise ValueError("area_min_frac y tolerancia_ancho_frac deben ser positivos")
+    if p.area_min_frac <= 0.0:
+        raise ValueError("area_min_frac debe ser positivo")
+    if not 0.0 < p.sep_par_min_frac < 1.0 < p.sep_par_max_frac:
+        raise ValueError(f"se exige 0 < sep_par_min_frac < 1 < sep_par_max_frac "
+                         f"(recibido {p.sep_par_min_frac} y {p.sep_par_max_frac})")
 
 
 def limites_roi(alto_img: int, p: ParametrosPercepcion) -> Tuple[int, int]:
@@ -222,7 +227,7 @@ def binarizar(img: np.ndarray, p: ParametrosPercepcion) -> Tuple[np.ndarray, Opt
     contraste; la imagen sale del umbral adaptativo. Entradas: imagen uint8 y parámetros. Salida: (imagen binaria
     uint8, umbral de Otsu usado en niveles de gris o None para el adaptativo, contraste medido en niveles de gris).
     """
-    if p.metodo_umbral not in METODOS_UMBRAL:
+    if p.metodo_umbral not in UMBRALES_ADMITIDOS:
         raise ValueError(f"metodo_umbral '{p.metodo_umbral}' inválido")
     umbral, contraste, binaria_otsu = medir_contraste_otsu(img)
     umbral_usado = umbral if p.metodo_umbral == "otsu" else None
@@ -279,8 +284,9 @@ def detectar_lineas_franja(franja_bin: np.ndarray, ancho_carril_px: float, ancho
                            centro_previo_px: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
     """Localiza las líneas izquierda y derecha en una franja binaria.
 
-    Descarta componentes con área < ``area_min_frac`` × (ancho_linea_px × alto_franja). Elige el par cuya
-    separación difiere ≤ ``tolerancia_ancho_frac`` del ancho esperado del carril (el de menor diferencia). Sin par,
+    Descarta componentes con área < ``area_min_frac`` × (ancho_linea_px × alto_franja). Acepta un par (x_i, x_j) si
+    ``sep_par_min_frac`` ≤ (x_j − x_i)/ancho_carril_px ≤ ``sep_par_max_frac`` (tolerancia ASIMÉTRICA: en curva la
+    separación por fila solo crece, AUD-OT02b H-10) y, entre varios, el de razón más cercana a 1. Sin par,
     devuelve la única línea plausible y su lado: el que implica un centro más cercano a ``centro_previo_px``
     (si es None, al centro de la franja). Entradas: franja uint8 (alto, ancho), anchos esperados (px), parámetros,
     centro previo (px o None). Salida: (x_izq, x_der) en px, None donde falte.
@@ -294,8 +300,9 @@ def detectar_lineas_franja(franja_bin: np.ndarray, ancho_carril_px: float, ancho
     mejor = None
     for i, x_i in enumerate(xs):
         for x_j in xs[i + 1:]:
-            desv = abs((x_j - x_i) - ancho_carril_px) / ancho_carril_px
-            if desv <= p.tolerancia_ancho_frac and (mejor is None or desv < mejor[0]):
+            razon = (x_j - x_i) / ancho_carril_px
+            desv = abs(razon - RAZON_IDEAL)
+            if p.sep_par_min_frac <= razon <= p.sep_par_max_frac and (mejor is None or desv < mejor[0]):
                 mejor = (desv, x_i, x_j)
     if mejor is not None:
         return mejor[1], mejor[2]

@@ -33,7 +33,8 @@ nodo_percepcion:
     n_franjas: 3
     pesos_franjas: [0.5, 0.3, 0.2]       # de lejana a cercana; misma longitud que n_franjas
     area_min_frac: 0.3                   # fracción del área esperada de línea por franja
-    tolerancia_ancho_frac: 0.25          # tolerancia del par de líneas vs. ancho esperado
+    sep_par_min_frac: 0.75               # razón separación/esperada mínima; en curva la separación por fila solo crece. AUD-OT02b H-10
+    sep_par_max_frac: 1.55               # medido en curva R=1 m: 1,47/1,30/1,22 (franjas 0/1/2) + 5 % de margen. AUD-OT02b H-10
     min_franjas_validas: 2
     # Registro
     periodo_log_s: 5.0                   # s (reloj de pared)

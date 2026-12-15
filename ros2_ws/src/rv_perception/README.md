@@ -57,7 +57,8 @@ Sin el YAML, el nodo no arranca (parámetros sin valor por defecto) y lo dice en
 | `morf_kernel_px` / `morf_iteraciones` | 3 / 1 | px (< ancho de línea) / veces |
 | `roi_fila_sup_frac` / `roi_fila_inf_frac` | 0,45 / 0,57 | fracción de la altura (filas 108-137) |
 | `n_franjas` / `pesos_franjas` | 3 / [0,5; 0,3; 0,2] | franjas / pesos de lejana a cercana |
-| `area_min_frac` / `tolerancia_ancho_frac` | 0,3 / 0,25 | fracciones |
+| `area_min_frac` | 0,3 | fracción del área esperada de línea |
+| `sep_par_min_frac` / `sep_par_max_frac` | 0,75 / 1,55 | razón separación/esperada aceptada para el par de líneas (asimétrica, AUD-OT02b H-10) |
 | `min_franjas_validas` | 2 | franjas con medida para `pista_valida` |
 | `periodo_log_s` | 5,0 | s (reloj de pared) |
 

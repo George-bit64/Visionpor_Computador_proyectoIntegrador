@@ -1,0 +1,49 @@
+# Parámetros de decisión y control (OT-04, Hito 3 Fase 3A). Clave = nombre del nodo (riesgo #5 del blueprint).
+# Sin valores por defecto en el código: si este archivo no carga, nodo_control no arranca.
+# Sustento numérico: OT-trabajo/OT-04_modelo_cinematico.py (uniciclo, 30 Hz, retardo 0,1 s, Y_L = 0,60 m).
+nodo_control:
+  ros__parameters:
+    # Tópicos (contrato técnico §4 y §6)
+    topico_error: "/rv/error_lateral"
+    topico_pista_valida: "/rv/pista_valida"
+    topico_obstaculo: "/rv/obstaculo"
+    topico_cmd_vel: "/cmd_vel"
+    topico_estado: "/rv/estado"
+    # PID sobre e_c = e - e_obj. Convención: e_c > 0 => omega > 0 (giro a la izquierda)
+    kp: 0.33                 # rad/s por unidad de e a v_crucero. Persecución geométrica: kp = 2·v·(a/2)/Y_L² = 2·0,20·0,30/0,60²
+                             # Modelo: d medio en curva R=1 m = -2,1 cm (RNF-02 <= 3 cm); con kp=1,2 corta la curva ≈ 15 cm
+    ki: 0.0                  # rad/s² por unidad de e·s. Sin integral el modelo ya cumple RNF-02; subir solo si el sesgo medido > 3 cm
+    kd: 0.02                 # rad por unidad de e/s. Con ruido sigma_e ≈ 0,02 a 30 Hz: kd=0,02 => sigma_omega ≈ 0,02 rad/s; kd=0,15 => 0,15
+    alfa_derivada: 0.3       # filtro exponencial de la derivada (0 = derivada congelada, 1 = sin filtro)
+    integral_max: 0.5        # anti-windup: |I| máximo (unidad de e·s)
+    escalar_kp_con_v: true   # kp_ef = kp·v/v_crucero
+    omega_max: 1.0           # rad/s; curva R=1 m a 0,20 m/s exige 0,20 rad/s (margen x5)
+    dt_min_s: 0.005          # s de simulación; fuera de [min, max] no se deriva ni integra
+    dt_max_s: 0.2
+    # Velocidades
+    v_crucero: 0.20          # m/s; RNF-01 a 15 FPS => 1,3 cm por cuadro
+    v_rebase: 0.15           # m/s; más cuadros por metro durante la maniobra
+    v_recuperacion: 0.08     # m/s; avanzar despacio mientras se busca la pista
+    omega_busqueda: 0.4      # rad/s, con el signo del último e válido
+    # Seguridad RF-11 (único temporizador del paquete)
+    t_sin_datos_max_s: 0.4   # s sin /rv/pista_valida => PARADA_SEGURA (RF-11)
+    t_pista_perdida_max_s: 0.5   # s de pista inválida continua => PARADA_SEGURA (RF-11)
+    periodo_vigilancia_s: 0.05   # s; 10 muestras dentro de la ventana de 0,5 s
+    # FSM de rebase (condiciones visuales, en cuadros)
+    n_cuadros_confirmar_obstaculo: 3   # 0,1 s a 30 Hz; filtra detecciones aisladas (RNF-03 falsos positivos)
+    area_inicio_rebase: 0.0026  # fracción de la imagen; cubo a ≈ 1,5 m lente–cara (pinhole). Holgura modelo 4,0 cm. Recalibrar en T5
+    x_corredor_max: 0.6      # |x_norm| máximo para que el obstáculo cuente como "en el carril"
+    x_lado_umbral: 0.02      # |x_norm| menor => lado_preferido (0,05 m de descentrado a 1 m ≈ 0,06)
+    lado_preferido: "izquierda"
+    e_desplazamiento: 0.55   # 0,17 m / 0,30 m: semicubo 0,05 + semiancho vehículo 0,08 + holgura 0,04. Borde exterior en 0,256 m < 0,2875 m
+    banda_e_lateral: 0.10    # |e - e_obj| <= 0,10 (3 cm) => desplazamiento logrado
+    n_cuadros_lateral: 5
+    area_paso_min: 0.015     # mayor area_norm visto >= 0,015 (≈ 0,55 m) => salió por el borde inferior
+    n_cuadros_libre: 3
+    distancia_ciega_m: 0.50  # m comandados: 0,155 (rayo inferior) + 0,10 (cubo) + 0,19 (lente-trasera) + 0,05 margen
+    distancia_rampa_m: 1.00  # m comandados para llevar e_obj a 0
+    banda_e_estable: 0.05    # RNF-02: 3 cm / 0,30 m
+    n_cuadros_estable: 10
+    n_cuadros_pista_recuperada: 5
+    obstaculo_edad_max_s: 0.2   # s; un /rv/obstaculo más viejo no se usa
+    periodo_log_s: 5.0       # s (reloj de pared); el log se emite dentro del ciclo de control

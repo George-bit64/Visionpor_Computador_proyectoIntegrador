@@ -1,0 +1,70 @@
+# Parámetros del evaluador de métricas (OT-04 T4-4). Todos los valores de evaluador_metricas.py salen de este archivo.
+# HERRAMIENTA fuera del lazo: es el único código en ejecución que lee /verdad/odometria; no publica nada.
+# Geometría de la pista: rv_gazebo/config/pista.yaml (rectas en y = ±R, arcos de radio R). Recorrido ANTIHORARIO.
+herramienta:
+  # Tópicos
+  topico_verdad: "/verdad/odometria"     # SOLO medición, nunca navegación
+  topico_error: "/rv/error_lateral"
+  topico_pista_valida: "/rv/pista_valida"   # dispara una muestra por cuadro
+  topico_obstaculo: "/rv/obstaculo"
+  topico_estado: "/rv/estado"
+  topico_cmd_vel: "/cmd_vel"
+  topico_imagen: "/camera/image_raw"     # solo header.stamp (FPS de la cámara)
+  topicos_bag: ["/camera/image_raw", "/rv/error_lateral", "/rv/pista_valida", "/rv/obstaculo", "/rv/estado",
+                "/cmd_vel", "/verdad/odometria", "/clock"]   # --grabar (uso local, no se entrega)
+  # Archivos
+  pista_yaml: "/rv/ros2_ws/src/rv_gazebo/config/pista.yaml"
+  percepcion_yaml: "/rv/ros2_ws/src/rv_perception/config/percepcion.yaml"   # distancias de mirada por franja (e_ref exacta)
+  escenarios_yaml: "/rv/herramientas/escenarios_rebase.yaml"
+  directorio_salida: "/rv/docker/salida/metricas"
+  directorio_bags: "/rv/docker/salida/bags"
+  # Corrida
+  n_vueltas: 2                           # vueltas completas por corrida
+  t_max_s: 400.0                         # s de SIMULACIÓN máximos (tiempo de medición; no actúa sobre el robot)
+  t_max_escenario_s: 120.0               # s de SIMULACIÓN máximos de un escenario de rebase (--hasta-rebase)
+  espera_datos_max_s: 90.0               # s de pared sin recibir muestras antes de abortar
+  post_rebase_s: 3.0                     # s de simulación que se siguen midiendo tras volver a SEGUIR_PISTA (--hasta-rebase)
+  ventana_fps_s: 1.0                     # s de cada ventana para la tasa instantánea de FPS
+  # Huella del vehículo (model.sdf: chasis 0,20 × 0,11 m centrado en el origen; ruedas a ±0,07 m de 0,025 m de ancho)
+  semiancho_vehiculo_m: 0.0825           # m, borde exterior de las ruedas
+  largo_delante_m: 0.10                  # m desde el origen del modelo al frente del chasis
+  largo_detras_m: 0.10                   # m desde el origen del modelo a la parte trasera
+  avance_lente_m: 0.09                   # m, x de la lente en el modelo (lente–trasera = 0,19 m)
+  lado_obstaculo_m: 0.10                 # m, arista del cubo
+  obstaculo_defecto: {x: 0.8, y: -1.0}   # pose del cubo en los 3 mundos (pista_ovalada*.sdf)
+  # Márgenes y umbrales de medición
+  limite_lateral_m: 0.2875               # 0,30 − 0,025/2: borde interior de la línea
+  banda_reincorporacion_m: 0.03          # |d_real| que cuenta como reincorporado (RF-10, RNF-02)
+  banda_sostenida_s: 0.5                 # s de simulación que |d_real| debe mantenerse en banda
+  salto_e_max: 0.25                      # |Δe| entre cuadros consecutivos que cuenta como salto (H-10 dinámico)
+  # Visibilidad del obstáculo para el % de detección (RNF-03): el cubo está "visible" si cae en este rango
+  visible_dist_min_m: 0.30               # m lente–cara
+  visible_dist_max_m: 2.00               # m lente–cara
+  visible_ang_max_rad: 0.60              # rad de azimut del centro del cubo (≈ 34°; la cámara ve ±40°)
+  # Criterios de aceptación de la corrida (OT-04 CA-07…CA-11)
+  criterios:
+    mae_max_m: 0.03                      # CA-08: MAE |d_real| en rectas y en curvas, por separado
+    pico_max_m: 0.06                     # CA-08: pico de |d_real|
+    margen_min_m: 0.0                    # CA-08: ninguna rueda toca la línea
+    validas_min_pct: 95.0                # CA-09: % de cuadros con pista válida
+    fps_min: 15.0                        # CA-10: FPS de /rv/pista_valida (media y p5)
+    detec_min_pct: 90.0                  # CA-11: % de detección con el cubo visible
+    falsos_pos_max_por_min: 2.0          # CA-11: falsos positivos por minuto sin obstáculo
+    saltos_e_max_por_vuelta: 0           # CA-07: saltos |Δe| > salto_e_max por vuelta
+    reincorporacion_max_s: 4.8           # RF-10 con la cota teórica de D-03 (≈ 4,8 s)
+
+# Prueba de parada segura RF-11 (prueba_rf11.py, CA-14)
+rf11:
+  topico_cmd_vel: "/cmd_vel"
+  topico_estado: "/rv/estado"
+  patron_proceso: "nodo_percepcion"      # proceso que se mata con pkill -f
+  v_marcha_min: 0.05                     # m/s; por encima de esto el vehículo "está en marcha"
+  espera_marcha_s: 120.0                 # s de pared máximos esperando que el vehículo avance
+  estable_marcha_s: 3.0                  # s de simulación en marcha antes de matar la percepción
+  limite_parada_s: 0.5                   # s de simulación: cmd_vel nulo en <= este tiempo (CA-14)
+  espera_parada_max_s: 5.0               # s de simulación máximos esperando la parada
+  espera_reanudar_max_s: 60.0            # s de pared máximos esperando que el vehículo retome tras relanzar
+  estado_esperado: "PARADA_SEGURA"
+  comando_relanzar: ["ros2", "run", "rv_perception", "nodo_percepcion", "--ros-args", "--params-file",
+                     "/rv/ros2_ws/install/rv_perception/share/rv_perception/config/percepcion.yaml", "-p", "use_sim_time:=true"]
+  directorio_salida: "/rv/docker/salida"

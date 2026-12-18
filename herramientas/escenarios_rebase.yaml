@@ -1,0 +1,21 @@
+# Escenarios de rebase y corrida sin obstáculo (OT-04 T4-5). Los lee campania_rebase.sh (vía geometria_pista.py).
+# Geometría: rv_gazebo/config/pista.yaml. El vehículo arranca en la pose inicial del mundo (-1,2; -1,0; rumbo +x), recorre
+# el óvalo en sentido ANTIHORARIO. lateral_m: desplazamiento del obstáculo respecto del eje, + a la DERECHA del sentido de marcha.
+# avance_m: recta_inferior = m delante de la pose inicial (centro del cubo); recta_superior = m desde la entrada de la recta
+# superior (x = +1,5); phi_deg: curva, ángulo desde la entrada de la curva derecha (0° = entrada, 90° = salida).
+escenarios_rebase:
+  pose_inicial: {x: -1.2, y: -1.0, yaw: 0.0}      # pose de arranque de los 3 mundos (pista_ovalada*.sdf)
+  modelo_obstaculo: "obstaculo"                   # nombre del modelo del cubo en los mundos
+  lado_obstaculo_m: 0.10                          # arista del cubo (rv_gazebo/models/obstaculo/model.sdf)
+  obstaculo_fuera: {x: 0.0, y: -6.0}              # sin obstáculo: lejos de la pista y fuera de la vista de la cámara
+  escenarios:
+    - {id: "E-01", tramo: recta_inferior, avance_m: 1.5, lateral_m:  0.00}    # eje
+    - {id: "E-02", tramo: recta_inferior, avance_m: 2.0, lateral_m:  0.00}
+    - {id: "E-03", tramo: recta_inferior, avance_m: 2.5, lateral_m:  0.00}
+    - {id: "E-04", tramo: recta_inferior, avance_m: 2.0, lateral_m:  0.05}    # elección de lado (SU-03: >= 5 cm de la línea)
+    - {id: "E-05", tramo: recta_inferior, avance_m: 2.0, lateral_m: -0.05}
+    - {id: "E-06", tramo: recta_superior, avance_m: 1.5, lateral_m:  0.00}    # sentido contrario del óvalo
+    - {id: "E-07", tramo: recta_superior, avance_m: 1.5, lateral_m:  0.05}
+    - {id: "E-08", tramo: curva,          phi_deg: 30.0, lateral_m:  0.00}    # limitación declarada: solo eje en curva
+    - {id: "E-09", tramo: curva,          phi_deg: 60.0, lateral_m:  0.00}
+    - {id: "E-10", tramo: curva,          phi_deg: 90.0, lateral_m:  0.00}

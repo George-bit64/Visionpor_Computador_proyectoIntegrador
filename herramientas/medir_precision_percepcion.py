@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batería de precisión de la percepción con poses controladas (OT-02b C-03, AUD-OT02 H-03 y H-04).
+"""Batería de precisión de la percepción con poses controladas (OT-02b C-03, AUD-OT02 H-03 y H-04; OT-04 T4-1/T4-2).
 
 HERRAMIENTA DE MEDICIÓN, FUERA de los paquetes de navegación: es el único código que lee ``/verdad/odometria``
 (contrato técnico, regla 4) y solo lo usa como referencia, nunca para navegar.
@@ -15,13 +15,14 @@ con rumbo +x: recorre la recta inferior hacia +x, o sea en sentido ANTIHORARIO. 
 su izquierda, así que todas las curvas son a la IZQUIERDA (e > 0 en curva) y "fuera del óvalo" es "a la derecha":
 d = hypot(x - clip(x, -L/2, L/2), y) - radio_eje (positivo hacia fuera).
 
-Referencia geométrica del error (adimensional):
+Referencia geométrica del error (adimensional). La geometría vive en ``geometria_pista.py`` (OT-04 T4-1):
 
-    e_ref = (d + Y_L·tan ψ_der + f_curva) / (ancho_carril / 2)
+    e_ref_exacta = Σ wᵢ·yᵢ / (Σ wᵢ · ancho_carril/2)
 
-con Y_L la distancia de mirada (m) ponderada de las franjas (se calcula con ``geometria_franja`` y se suma el avance
-de la lente), ψ_der la guiñada hacia la derecha (rad) y f_curva = Y_L² / (2·R) con el signo de la curva (+ a la
-izquierda; 0 en recta), R = radio_eje (m). e_ref se satura a [-1, 1].
+con yᵢ la coordenada lateral del eje del carril a la distancia de mirada Y_i de cada franja, calculada por intersección
+exacta con las rectas y los arcos concéntricos de radio R (AUD-OT02b H-10, punto 2). La fórmula aproximada de OT-02b,
+e_ref = (d + Y_L·tan ψ_der + Y_L²/2R)/(ancho_carril/2), se conserva solo para comparar (en curva tiene un sesgo de 0,10).
+Además se mide el % de franjas con PAR de líneas (evidencia de H-10) procesando el mismo cuadro con ``vision_carril``.
 
 Uso (dentro del contenedor, con la simulación y ``nodo_percepcion`` en marcha en otra terminal):
 
@@ -44,44 +45,22 @@ from typing import Dict, List, Optional, Tuple
 
 import rclpy
 import yaml
+from cv_bridge import CvBridge
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Float32
 
+import geometria_pista as gp
 from rv_perception import vision_carril as vc
 
-GRADOS_A_RAD = math.pi / 180.0
+GRADOS_A_RAD = gp.GRADOS_A_RAD
 MITAD = 2.0
 PORCENTAJE = 100.0
 PERIODO_SPIN_S = 0.05            # s de cada vuelta del bucle de espera (no es un umbral de la medición)
 NAN = float("nan")
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Geometría pura (sin ROS ni Gazebo)
-# ---------------------------------------------------------------------------------------------------------------
-def distancia_con_signo(x: float, y: float, longitud: float, radio: float) -> float:
-    """Distancia con signo al eje del carril. Entradas: x, y (m) y geometría de la pista (m). Salida: d (m), + hacia fuera."""
-    cx = max(-longitud / MITAD, min(longitud / MITAD, x))
-    return math.hypot(x - cx, y) - radio
-
-
-def rumbo_tangente(x: float, y: float, longitud: float) -> float:
-    """Rumbo (rad) de la tangente al eje en sentido antihorario. Entradas: x, y (m) y longitud de la recta (m)."""
-    if abs(x) <= longitud / MITAD:
-        return 0.0 if y < 0.0 else math.pi
-    cx = math.copysign(longitud / MITAD, x)
-    return math.atan2(y, x - cx) + math.pi / MITAD
-
-
-def envolver(angulo: float) -> float:
-    """Lleva un ángulo (rad) al intervalo (-π, π]."""
-    return math.atan2(math.sin(angulo), math.cos(angulo))
-
-
-def yaw_de_cuaternion(z: float, w: float) -> float:
-    """Guiñada (rad) de un cuaternión que solo gira sobre z. Entradas: componentes z y w."""
-    return MITAD * math.atan2(z, w)
+ANCHO_IMG_PX, ALTO_IMG_PX = 320, 240   # tamaño de imagen del sensor (model.sdf); solo para las distancias de mirada
 
 
 def pose_deseada(pose: dict, pista: dict, pose_inicial: dict) -> Tuple[float, float, float]:
@@ -122,18 +101,6 @@ def distancia_mirada(p: vc.ParametrosPercepcion, ancho_img: int, alto_img: int, 
     return suma / pesos + avance_lente_m
 
 
-def error_referencia(d: float, psi_der: float, y_mirada: float, radio: float, signo_curva: float,
-                     ancho_carril_m: float) -> float:
-    """e_ref = (d + Y_L·tan ψ_der + f_curva)/(ancho_carril/2), saturado a [-1, 1].
-
-    Entradas: d (m), ψ_der (rad), Y_L (m), radio del eje (m), signo_curva (+1 izquierda, -1 derecha, 0 recta) y
-    ancho del carril (m). Salida: e_ref adimensional.
-    """
-    f_curva = signo_curva * y_mirada ** 2 / (MITAD * radio)
-    bruto = (d + y_mirada * math.tan(psi_der) + f_curva) / (ancho_carril_m / MITAD)
-    return max(-vc.ERROR_MAX, min(vc.ERROR_MAX, bruto))
-
-
 def spearman(xs: List[float], ys: List[float]) -> float:
     """Coeficiente de Spearman (adimensional) por rangos medios; devuelve NaN si una serie es constante."""
     def rangos(v: List[float]) -> List[float]:
@@ -161,14 +128,19 @@ def spearman(xs: List[float], ys: List[float]) -> float:
 class MedidorPrecision(Node):
     """Nodo auxiliar que acumula error, validez y verdad del simulador durante una ventana de medición."""
 
-    def __init__(self, cfg: dict):
-        """Crea las suscripciones. Entrada: sección ``herramienta`` del YAML. Salida: ninguna."""
+    def __init__(self, cfg: dict, p: vc.ParametrosPercepcion):
+        """Crea las suscripciones. Entradas: sección ``herramienta`` del YAML y parámetros de la alternativa en ejecución
+        (con ellos se procesa el mismo cuadro para contar franjas con par). Salida: ninguna."""
         super().__init__("medidor_precision")
         self.cfg = cfg
+        self.p = p
+        self.puente = CvBridge()
         self.registrando = False
         self.ultimo_error: Optional[float] = None
         self.muestras: List[Tuple[float, bool]] = []          # (error, pista_valida) por cuadro
         self.verdad: List[Tuple[float, float, float]] = []    # (x, y, yaw) del simulador
+        self.franjas: List[Tuple[int, int]] = []              # (franjas con par, franjas) por cuadro (H-10)
+        self.create_subscription(Image, cfg["topico_imagen"], self._al_imagen, qos_profile_sensor_data)
         self.create_subscription(Float32, cfg["topico_error"], self._al_error, 10)
         self.create_subscription(Bool, cfg["topico_pista_valida"], self._al_valida, 10)
         self.create_subscription(Odometry, cfg["topico_verdad"], self._al_verdad, 10)
@@ -182,11 +154,19 @@ class MedidorPrecision(Node):
         if self.registrando and self.ultimo_error is not None:
             self.muestras.append((self.ultimo_error, bool(msg.data)))
 
+    def _al_imagen(self, msg: Image) -> None:
+        """Cuenta las franjas con par de líneas del cuadro (mismo módulo y parámetros que ``nodo_percepcion``). Entrada: Image."""
+        if not self.registrando:
+            return
+        res = vc.procesar_cuadro(self.puente.imgmsg_to_cv2(msg, desired_encoding="bgr8"), None, self.p)
+        self.franjas.append((sum(izq is not None and der is not None for izq, der in res.lineas_por_franja),
+                             len(res.lineas_por_franja)))
+
     def _al_verdad(self, msg: Odometry) -> None:
         """Guarda x, y y guiñada reales (solo referencia de medición). Entrada: Odometry."""
         if self.registrando:
             q = msg.pose.pose.orientation
-            self.verdad.append((msg.pose.pose.position.x, msg.pose.pose.position.y, yaw_de_cuaternion(q.z, q.w)))
+            self.verdad.append((msg.pose.pose.position.x, msg.pose.pose.position.y, gp.yaw_de_cuaternion(q.z, q.w)))
 
     def esperar(self, segundos: float) -> None:
         """Procesa mensajes durante ``segundos`` (reloj de pared). Entrada: s."""
@@ -206,7 +186,7 @@ class MedidorPrecision(Node):
 
     def medir(self, ventana_s: float) -> None:
         """Vacía los registros y acumula durante ``ventana_s`` (s)."""
-        self.muestras, self.verdad = [], []
+        self.muestras, self.verdad, self.franjas = [], [], []
         self.registrando = True
         self.esperar(ventana_s)
         self.registrando = False
@@ -230,9 +210,10 @@ def parametros_alternativa(directorio: str, alternativa: str) -> vc.ParametrosPe
     return vc.ParametrosPercepcion(**valores)
 
 
-def medir_pose(medidor: MedidorPrecision, pose: dict, pista: dict, p: vc.ParametrosPercepcion, y_mirada: float
-               ) -> Dict[str, float]:
-    """Mide una pose y devuelve una fila con d, ψ, estadísticos del error, e_ref y % de válidas (m, grados, adim.)."""
+def medir_pose(medidor: MedidorPrecision, pose: dict, pista: dict, p: vc.ParametrosPercepcion, y_mirada: float,
+               y_franjas: List[float]) -> Dict[str, float]:
+    """Mide una pose y devuelve una fila con d, ψ, estadísticos del error, e_ref (exacta y aproximada), % de válidas y
+    % de franjas con par (m, grados, adimensional, %)."""
     cfg = medidor.cfg
     x, y, yaw = pose_deseada(pose, pista, cfg["pose_inicial"] | {"yaw": 0.0})
     fila: Dict[str, float] = {"id": pose["id"], "grupo": pose["grupo"]}
@@ -249,30 +230,36 @@ def medir_pose(medidor: MedidorPrecision, pose: dict, pista: dict, p: vc.Paramet
     ym = statistics.fmean(v[1] for v in medidor.verdad)
     yawm = math.atan2(statistics.fmean(math.sin(v[2]) for v in medidor.verdad),
                       statistics.fmean(math.cos(v[2]) for v in medidor.verdad))
-    d = distancia_con_signo(xm, ym, pista["longitud_recta"], pista["radio_eje"])
-    psi_der = -envolver(yawm - rumbo_tangente(xm, ym, pista["longitud_recta"]))
+    d = gp.distancia_con_signo(xm, ym, pista["longitud_recta"], pista["radio_eje"])
+    psi_der = -gp.envolver(yawm - gp.rumbo_tangente(xm, ym, pista["longitud_recta"]))
     validos = [e for e, ok in medidor.muestras if ok]
     pct = PORCENTAJE * len(validos) / n
+    n_par, n_fr = sum(f[0] for f in medidor.franjas), sum(f[1] for f in medidor.franjas)
     fila |= {"n": n, "d_m": d, "psi_der_deg": psi_der / GRADOS_A_RAD, "pct_validas": pct,
+             "pct_franjas_par": PORCENTAJE * n_par / n_fr if n_fr else NAN,
              "e_media": statistics.fmean(validos) if validos else NAN,
              "e_desv": statistics.pstdev(validos) if len(validos) > 1 else (0.0 if validos else NAN)}
     if pose["tramo"] == "sin_pista":
-        fila |= {"e_ref": NAN, "err_abs": NAN}
+        fila |= {"e_ref": NAN, "e_ref_exacta": NAN, "err_abs": NAN, "err_aprox": NAN}
         return fila
     signo = 0.0
     if pose["tramo"] == "curva":
         cx = math.copysign(pista["longitud_recta"] / MITAD, xm)
         # el centro está a la izquierda del rumbo si el producto cruz (rumbo × centro-posición) es positivo
-        rumbo = rumbo_tangente(xm, ym, pista["longitud_recta"])
+        rumbo = gp.rumbo_tangente(xm, ym, pista["longitud_recta"])
         cruz = math.cos(rumbo) * (0.0 - ym) - math.sin(rumbo) * (cx - xm)
         signo = 1.0 if cruz > 0.0 else -1.0
-    e_ref = error_referencia(d, psi_der, y_mirada, pista["radio_eje"], signo, p.ancho_carril_m)
-    fila |= {"e_ref": e_ref, "err_abs": abs(fila["e_media"] - e_ref) if validos else NAN}
+    e_aprox = gp.error_referencia_aproximado(d, psi_der, y_mirada, pista["radio_eje"], signo, p.ancho_carril_m)
+    e_exacta = gp.error_referencia_exacto(xm, ym, yawm, y_franjas, p.pesos_franjas, pista)
+    fila |= {"e_ref": e_aprox, "e_ref_exacta": e_exacta,
+             "err_aprox": abs(fila["e_media"] - e_aprox) if validos else NAN,
+             "err_abs": abs(fila["e_media"] - e_exacta) if validos else NAN}      # err_abs = |e − e_ref_exacta|
     return fila
 
 
 def evaluar(filas: List[dict], crit: dict) -> Tuple[List[str], int]:
-    """Evalúa CA-P1…CA-P4. Entradas: filas medidas y criterios. Salida: (líneas de texto, número de criterios fallidos)."""
+    """Evalúa CA-P1…CA-P5 con la referencia EXACTA (CA-06 de OT-04). Entradas: filas medidas y criterios.
+    Salida: (líneas de texto, número de criterios fallidos)."""
     def por_grupo(g: str) -> List[dict]:
         return [f for f in filas if f["grupo"] == g and f.get("n", 0) and "e_ref" in f]
     lineas, fallos = [], 0
@@ -297,8 +284,12 @@ def evaluar(filas: List[dict], crit: dict) -> Tuple[List[str], int]:
     max_c = max((f["err_abs"] for f in curvas if not math.isnan(f["err_abs"])), default=NAN)
     min_v = min((f["pct_validas"] for f in curvas), default=NAN)
     informar("CA-P3", bool(curvas) and min_v >= crit["curva_validas_min_pct"] and max_c <= crit["curva_error_max"],
-             f"MAE curva={mae_c:.3f}  max|e-e_ref|={max_c:.3f} (<= {crit['curva_error_max']})  "
+             f"MAE curva={mae_c:.3f}  max|e-e_ref_exacta|={max_c:.3f} (<= {crit['curva_error_max']})  "
              f"min % válidas={min_v:.1f} (>= {crit['curva_validas_min_pct']})")
+    pares = [f["pct_franjas_par"] for f in curvas if not math.isnan(f["pct_franjas_par"])]
+    min_par = min(pares, default=NAN)
+    informar("CA-P5", bool(pares) and min_par >= crit["curva_franjas_par_min_pct"],
+             f"mín. % de franjas con par en curva={min_par:.1f} (>= {crit['curva_franjas_par_min_pct']}) (H-10 estático)")
     sp = [f for f in filas if f["grupo"] == "sin_pista" and f.get("n", 0)]
     falsas = max((f["pct_validas"] for f in sp), default=NAN)
     informar("CA-P4", bool(sp) and falsas <= crit["sp_validas_max_pct"],
@@ -310,11 +301,12 @@ def evaluar(filas: List[dict], crit: dict) -> Tuple[List[str], int]:
 
 def escribir_salidas(filas: List[dict], resumen: List[str], base: str) -> None:
     """Escribe ``<base>.csv`` (una fila por pose) y ``<base>_resumen.txt``. Entradas: filas, líneas de resumen y ruta base."""
-    columnas = ["id", "d_m", "psi_der_deg", "e_media", "e_desv", "e_ref", "err_abs", "pct_validas", "n"]
+    columnas = ["id", "d_m", "psi_der_deg", "e_media", "e_desv", "e_ref", "e_ref_exacta", "err_aprox", "err_abs",
+                "pct_validas", "pct_franjas_par", "n"]
     with open(base + ".csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["pose", "d_m", "psi_der_deg", "e_media", "e_desv", "e_ref", "abs_e_menos_eref", "pct_validas",
-                    "n_cuadros"])
+        w.writerow(["pose", "d_m", "psi_der_deg", "e_media", "e_desv", "e_ref_aprox", "e_ref_exacta",
+                    "abs_e_menos_eref_aprox", "abs_e_menos_eref_exacta", "pct_validas", "pct_franjas_par", "n_cuadros"])
         for fila in filas:
             w.writerow([fila["id"]] + [f"{fila[c]:.4f}" if isinstance(fila.get(c), float) else fila.get(c, "")
                                        for c in columnas[1:]])
@@ -324,7 +316,7 @@ def escribir_salidas(filas: List[dict], resumen: List[str], base: str) -> None:
 
 def main() -> int:
     """Punto de entrada. Salida: número de criterios incumplidos (0 = todo cumple)."""
-    ap = argparse.ArgumentParser(description="Batería de precisión de percepción (OT-02b C-03)")
+    ap = argparse.ArgumentParser(description="Batería de precisión de percepción (OT-02b C-03, OT-04 T4-2)")
     ap.add_argument("--config", required=True, help="ruta de precision.yaml")
     ap.add_argument("--alternativa", required=True, help="ALT-1 | ALT-2 | ALT-3 (YAML de la alternativa en ejecución)")
     ap.add_argument("--mundo", required=True, help="nombre del mundo en ejecución (solo etiqueta el archivo)")
@@ -332,18 +324,19 @@ def main() -> int:
     cfg = cargar_yaml(args.config)["herramienta"]
     pista = cargar_yaml(cfg["pista_yaml"])["pista"]
     p = parametros_alternativa(cfg["directorio_alternativas"], args.alternativa)
-    ancho_img, alto_img = 320, 240        # tamaño de imagen del sensor (model.sdf); solo para la distancia de mirada
-    y_mirada = distancia_mirada(p, ancho_img, alto_img, cfg["avance_lente_m"])
+    y_mirada = distancia_mirada(p, ANCHO_IMG_PX, ALTO_IMG_PX, cfg["avance_lente_m"])
+    y_franjas = gp.distancias_franjas(p, ANCHO_IMG_PX, ALTO_IMG_PX, cfg["avance_lente_m"])
 
     rclpy.init()
-    medidor = MedidorPrecision(cfg)
+    medidor = MedidorPrecision(cfg, p)
     log = medidor.get_logger()
-    log.info(f"Distancia de mirada Y_L = {y_mirada:.3f} m (incluye avance de lente {cfg['avance_lente_m']} m)")
+    log.info(f"Distancia de mirada Y_L = {y_mirada:.3f} m; Y por franja = {[round(y, 3) for y in y_franjas]} "
+             f"(incluyen el avance de lente {cfg['avance_lente_m']} m)")
     filas: List[dict] = []
     try:
         medidor.esperar(cfg["espera_s"])
         for pose in cfg["poses"]:
-            fila = medir_pose(medidor, pose, pista, p, y_mirada)
+            fila = medir_pose(medidor, pose, pista, p, y_mirada, y_franjas)
             filas.append(fila)
             log.info(f"{pose['id']}: " + ", ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}"
                                                    for k, v in fila.items() if k not in ("id", "grupo")))

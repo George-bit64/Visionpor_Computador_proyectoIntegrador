@@ -30,6 +30,8 @@ import yaml
 from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray
 
+import trazabilidad
+
 MITAD = 2.0
 PORCENTAJE = 100.0
 PERIODO_SPIN_S = 0.05            # s de cada vuelta del bucle de espera (no es un umbral de la medición)
@@ -182,7 +184,7 @@ def main() -> int:
         for fila in filas:
             w.writerow([f"{fila['distancia_m']:.2f}", f"{fila['lateral_m']:+.2f}", fila["n"], f"{fila['pct']:.1f}",
                         f"{fila['area_media']:.6f}", f"{fila['area_desv']:.6f}", f"{fila['x_media']:.4f}"])
-    resumen = resumir(filas, cfg, args.mundo)
+    resumen = [trazabilidad.sello()] + resumir(filas, cfg, args.mundo)
     with open(base + "_resumen.txt", "w", encoding="utf-8") as f:
         f.write("\n".join(resumen) + "\n")
     print("\n".join(resumen))

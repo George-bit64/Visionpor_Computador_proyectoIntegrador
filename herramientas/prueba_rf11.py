@@ -23,6 +23,8 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from std_msgs.msg import String
 
+import trazabilidad
+
 PERIODO_SPIN_S = 0.02            # s de cada vuelta del bucle de espera (no es un umbral de la medición)
 NAN = float("nan")
 
@@ -62,6 +64,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Prueba RF-11 (CA-14)")
     ap.add_argument("--config", required=True)
     ap.add_argument("--mundo", required=True)
+    ap.add_argument("--etiqueta", default="RF11", help="carpeta del resumen en <directorio_salida>/metricas")
     args = ap.parse_args()
     with open(args.config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)["rf11"]
@@ -94,7 +97,8 @@ def main() -> int:
                 t_parada = nulos[0][0] - t_kill
             if t_parada is not None and ob.estado == cfg["estado_esperado"]:
                 break
-        estado_ok = ob.estado == cfg["estado_esperado"]
+        estado_parada = ob.estado                      # antes de relanzar: después el estado vuelve a SEGUIR_PISTA
+        estado_ok = estado_parada == cfg["estado_esperado"]
         parada_ok = t_parada is not None and t_parada <= cfg["limite_parada_s"]
         log.info(f"cmd_vel nulo a los {t_parada if t_parada is not None else NAN:.3f} s de simulación "
                  f"(límite {cfg['limite_parada_s']} s): {'CUMPLE' if parada_ok else 'NO CUMPLE'}; estado={ob.estado}")
@@ -115,8 +119,13 @@ def main() -> int:
             w.writerow(["t_sim_s", "v_mps", "w_radps", "estado", "t_desde_kill_s"])
             for t, v, om, est in ob.registro:
                 w.writerow([f"{t:.3f}", f"{v:.3f}", f"{om:.3f}", est, f"{t - t_kill:.3f}"])
-        print(f"CA-14 · {args.mundo}: parada={t_parada if t_parada is not None else NAN:.3f} s (<= {cfg['limite_parada_s']}) "
-              f"estado={ob.estado} retoma={retoma} -> {'CUMPLE' if resultado == 0 else 'NO CUMPLE'}")
+        linea = (f"CA-14 · {args.mundo}: parada={t_parada if t_parada is not None else NAN:.3f} s (<= {cfg['limite_parada_s']}) "
+                 f"estado={estado_parada} retoma={retoma} -> {'CUMPLE' if resultado == 0 else 'NO CUMPLE'}")
+        print(linea)
+        carpeta = os.path.join(cfg["directorio_salida"], "metricas", f"{args.etiqueta}_{args.mundo}")
+        os.makedirs(carpeta, exist_ok=True)
+        with open(os.path.join(carpeta, "resumen.txt"), "w", encoding="utf-8") as f:
+            f.write(linea + "\n" + trazabilidad.sello() + "\n")
     finally:
         ob.destroy_node()
         rclpy.shutdown()

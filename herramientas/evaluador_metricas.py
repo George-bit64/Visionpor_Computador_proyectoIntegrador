@@ -42,6 +42,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Float32, Float32MultiArray, String
 
 import geometria_pista as gp
+import trazabilidad
 from rv_perception import vision_carril as vc
 
 ANCHO_IMG_PX, ALTO_IMG_PX = 320, 240   # tamaño de imagen del sensor (model.sdf); solo para las distancias de mirada
@@ -49,6 +50,7 @@ PORCENTAJE = 100.0
 SEGUIR = "SEGUIR_PISTA"
 EVADIR = "EVADIR_OBSTACULO"
 REINCORPORAR = "REINCORPORAR"
+RECUPERAR = "RECUPERAR_PISTA"
 PARADA = "PARADA_SEGURA"
 PERIODO_SPIN_S = 0.05            # s de cada vuelta del bucle de espera (no es un umbral de la medición)
 PERCENTIL_BAJO = 0.05            # p5 de la tasa de cuadros
@@ -56,13 +58,50 @@ NAN = float("nan")
 COLUMNAS = ["t_sim", "x", "y", "yaw", "s", "vuelta", "tramo", "d_real", "e", "e_ref_exacta", "pista_valida", "estado",
             "v", "w", "obst_detectado", "obst_visible", "obst_x_norm", "obst_area", "dist_lente_obst", "holgura", "margen"]
 COLUMNAS_REBASES = ["id", "exito", "completo", "t_inicio_s", "dist_lente_obst_inicio_m", "holgura_min_m", "margen_min_m",
-                    "t_reincorporacion_s", "t_reidentificacion_s", "d_real_final_m"]
+                    "t_reincorporacion_s", "t_reidentificacion_s", "d_real_final_m",
+                    "pista_perdida", "mae_5s_post_m", "ca13_estricto", "ca13_d04", "exito_estricto"]
 
 
 def cargar_yaml(ruta: str) -> dict:
     """Lee un YAML. Entrada: ruta. Salida: diccionario."""
     with open(ruta, encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def t_reidentificacion(filas: List[Dict], t_reinc: Optional[float], t_fin: Optional[float],
+                       n_recuperada: int) -> Tuple[float, int]:
+    """RF-09: tiempo desde el inicio de REINCORPORAR hasta recuperar la pista, si se llegó a perder.
+
+    ``t_reidentificacion`` = instante en que ``pista_valida`` vuelve a ser verdadera ``n_recuperada`` cuadros seguidos
+    tras una pérdida, menos el inicio de REINCORPORAR; 0 si la pista nunca se perdió desde ese inicio.
+    Entradas: filas con ``t_sim`` (s) y ``pista_valida``; inicio de REINCORPORAR y fin del episodio (s, mismo origen que
+    ``t_sim``); cuadros exigidos. Salida: (segundos, pista_perdida 0/1); (NaN, 0) si no hubo REINCORPORAR y
+    (NaN, 1) si se perdió y no se recuperó dentro de los datos.
+    """
+    if t_reinc is None:
+        return NAN, 0
+    perdida, seguidos = False, 0
+    for f in filas:
+        if f["t_sim"] < t_reinc or (not perdida and t_fin is not None and f["t_sim"] > t_fin):
+            continue
+        if not f["pista_valida"]:
+            perdida, seguidos = True, 0
+        elif perdida:
+            seguidos += 1
+            if seguidos >= n_recuperada:
+                return f["t_sim"] - t_reinc, 1
+    return (NAN, 1) if perdida else (0.0, 0)
+
+
+def mae_posterior(filas: List[Dict], t_fin: Optional[float], ventana_s: float) -> float:
+    """MAE de |d_real| (m) en los ``ventana_s`` s de simulación posteriores a ``t_fin``.
+
+    Entradas: filas con ``t_sim`` (s) y ``d_real`` (m), fin del rebase (s) y ventana (s). Salida: m; NaN si el episodio
+    no terminó o los datos no cubren la ventana completa.
+    """
+    if t_fin is None or not filas or filas[-1]["t_sim"] < t_fin + ventana_s:
+        return NAN
+    return media([abs(f["d_real"]) for f in filas if t_fin <= f["t_sim"] <= t_fin + ventana_s])
 
 
 def percentil(valores: List[float], fraccion: float) -> float:
@@ -337,23 +376,36 @@ def calcular(ev: Evaluador, cfg: dict, sin_obstaculo: bool) -> Tuple[List[str], 
     reb: List[dict] = []
     for ep in ev.episodios:
         completo = ep.t_fin is not None
-        exito = completo and ep.holgura_min > 0.0 and ep.margen_min >= crit["margen_min_m"] \
-            and abs(ep.d_final) <= cfg["banda_reincorporacion_m"]
+        # CA-12: completo, sin contacto y sin pisar la línea; la reincorporación (CA-13) se informa aparte
+        exito = completo and ep.holgura_min > 0.0 and ep.margen_min >= crit["margen_min_m"]
+        t0 = ev.t0 or 0.0
+        t_fin = ep.t_fin - t0 if completo else None
+        t_reinc0 = ep.t_reinc_inicio - t0 if ep.t_reinc_inicio is not None else None
+        t_reid, perdida = t_reidentificacion(filas, t_reinc0, t_fin, cfg["n_cuadros_pista_recuperada"])
+        mae_post = mae_posterior(filas, t_fin, cfg["mae_post_s"])
+        ca13_estricto = completo and abs(ep.d_final) <= cfg["banda_reincorporacion_m"]
+        ca13_d04 = completo and abs(ep.d_final) <= crit["pico_max_m"] and mae_post <= cfg["banda_reincorporacion_m"]
         reb.append({"id": ep.indice, "exito": int(exito), "completo": int(completo), "t_inicio_s": ep.t_inicio - (ev.t0 or 0.0),
                     "dist_lente_obst_inicio_m": ep.dist_inicio, "holgura_min_m": ep.holgura_min,
                     "margen_min_m": ep.margen_min, "t_reincorporacion_s": ep.t_reincorporacion if ep.t_reincorporacion is not None else NAN,
-                    "t_reidentificacion_s": (ep.t_fin - ep.t_reinc_inicio) if completo and ep.t_reinc_inicio is not None else NAN,
-                    "d_real_final_m": ep.d_final})
+                    "t_reidentificacion_s": t_reid, "d_real_final_m": ep.d_final, "pista_perdida": perdida,
+                    "mae_5s_post_m": mae_post, "ca13_estricto": int(ca13_estricto), "ca13_d04": int(ca13_d04),
+                    "exito_estricto": int(exito and ca13_estricto)})
     if not sin_obstaculo:
         ok_reb = sum(r["exito"] for r in reb)
         lineas.append(f"Rebases exitosos/total: {ok_reb}/{len(reb)}")
+        lineas.append(f"CA-13 estricto (|d| <= {cfg['banda_reincorporacion_m'] * 100:.1f} cm al volver): "
+                      f"{sum(r['ca13_estricto'] for r in reb)}/{len(reb)}")
+        lineas.append(f"CA-13 D-04 (|d| <= {crit['pico_max_m'] * 100:.1f} cm al volver y MAE {cfg['mae_post_s']:.0f} s <= "
+                      f"{cfg['banda_reincorporacion_m'] * 100:.1f} cm): {sum(r['ca13_d04'] for r in reb)}/{len(reb)}")
         t_reinc = [r["t_reincorporacion_s"] for r in reb if r["exito"] and not math.isnan(r["t_reincorporacion_s"])]
         lineas.append(f"t_reincorporación (RF-10): media={media(t_reinc):.2f} s  máx={max(t_reinc, default=NAN):.2f} s "
                       f"(cota D-03 = {crit['reincorporacion_max_s']} s)")
         for r in reb:
             lineas.append(f"  rebase {r['id']}: éxito={r['exito']} completo={r['completo']} dist_inicio={r['dist_lente_obst_inicio_m']:.2f} m "
                           f"holgura_mín={r['holgura_min_m'] * 100:.1f} cm margen_mín={r['margen_min_m'] * 100:.1f} cm "
-                          f"t_reinc={r['t_reincorporacion_s']:.2f} s t_reident={r['t_reidentificacion_s']:.2f} s d_final={r['d_real_final_m'] * 100:+.1f} cm")
+                          f"t_reinc={r['t_reincorporacion_s']:.2f} s t_reident={r['t_reidentificacion_s']:.2f} s d_final={r['d_real_final_m'] * 100:+.1f} cm "
+                          f"mae_5s={r['mae_5s_post_m'] * 100:.2f} cm pista_perdida={r['pista_perdida']}")
     else:
         eventos = sum(1 for i in range(1, n) if filas[i]["obst_detectado"] > 0.5 >= filas[i - 1]["obst_detectado"])
         eventos += int(n > 0 and filas[0]["obst_detectado"] > 0.5)
@@ -417,13 +469,15 @@ def main() -> int:
     valores = {k: v for k, v in datos.items() if k in campos}
     valores["pesos_franjas"] = tuple(valores["pesos_franjas"])
     p = vc.ParametrosPercepcion(**valores)
+    control = cargar_yaml(cfg["control_yaml"])["nodo_control"]["ros__parameters"]
+    cfg["n_cuadros_pista_recuperada"] = control["n_cuadros_pista_recuperada"]
     y_franjas = gp.distancias_franjas(p, ANCHO_IMG_PX, ALTO_IMG_PX, cfg["avance_lente_m"])
     if args.sin_obstaculo:
         obstaculo = None
     elif args.escenario:
         esc_cfg = cargar_yaml(cfg["escenarios_yaml"])["escenarios_rebase"]
         esc = next(e for e in esc_cfg["escenarios"] if e["id"] == args.escenario)
-        obstaculo = gp.pose_obstaculo_escenario(esc, esc_cfg["pose_inicial"], pista)[:2]
+        obstaculo = gp.pose_obstaculo_escenario(esc, esc_cfg["pose_inicial_rebase"], pista)[:2]
     elif args.obst_x is not None and args.obst_y is not None:
         obstaculo = (args.obst_x, args.obst_y)
     else:
@@ -460,7 +514,7 @@ def main() -> int:
         return 99
     lineas, reb, fallos = calcular(ev, cfg, args.sin_obstaculo)
     cabecera = f"Evaluación · {args.etiqueta} · {args.mundo} · obstáculo={'ninguno' if obstaculo is None else tuple(round(c, 3) for c in obstaculo)}"
-    escribir(directorio, ev, [cabecera] + lineas, reb)
+    escribir(directorio, ev, [cabecera, trazabilidad.sello()] + lineas, reb)
     print("\n".join([cabecera] + lineas))
     return fallos
 

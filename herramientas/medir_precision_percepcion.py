@@ -53,6 +53,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Float32
 
 import geometria_pista as gp
+import trazabilidad
 from rv_perception import vision_carril as vc
 
 GRADOS_A_RAD = gp.GRADOS_A_RAD
@@ -347,7 +348,7 @@ def main() -> int:
         rclpy.shutdown()
     lineas, fallos = evaluar(filas, cfg["criterios"])
     cabecera = [f"Precisión de percepción · {args.alternativa} · {args.mundo} · Y_L={y_mirada:.3f} m"]
-    resumen = cabecera + lineas
+    resumen = cabecera + [trazabilidad.sello()] + lineas
     os.makedirs(cfg["directorio_salida"], exist_ok=True)
     escribir_salidas(filas, resumen, os.path.join(cfg["directorio_salida"], f"precision_{args.alternativa}_{args.mundo}"))
     rclpy.logging.get_logger("medidor_precision").info("\n" + "\n".join(resumen))

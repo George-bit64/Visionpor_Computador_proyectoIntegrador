@@ -16,6 +16,7 @@ herramienta:
   pista_yaml: "/rv/ros2_ws/src/rv_gazebo/config/pista.yaml"
   percepcion_yaml: "/rv/ros2_ws/src/rv_perception/config/percepcion.yaml"   # distancias de mirada por franja (e_ref exacta)
   escenarios_yaml: "/rv/herramientas/escenarios_rebase.yaml"
+  control_yaml: "/rv/ros2_ws/src/rv_control/config/control.yaml"   # n_cuadros_pista_recuperada (RF-09)
   directorio_salida: "/rv/docker/salida/metricas"
   directorio_bags: "/rv/docker/salida/bags"
   # Corrida
@@ -23,7 +24,8 @@ herramienta:
   t_max_s: 400.0                         # s de SIMULACIÓN máximos (tiempo de medición; no actúa sobre el robot)
   t_max_escenario_s: 120.0               # s de SIMULACIÓN máximos de un escenario de rebase (--hasta-rebase)
   espera_datos_max_s: 90.0               # s de pared sin recibir muestras antes de abortar
-  post_rebase_s: 3.0                     # s de simulación que se siguen midiendo tras volver a SEGUIR_PISTA (--hasta-rebase)
+  post_rebase_s: 6.0                     # s de simulación que se siguen midiendo tras volver a SEGUIR_PISTA (--hasta-rebase)
+  mae_post_s: 5.0                        # s tras volver a SEGUIR_PISTA para mae_5s_post_m (CA-13 D-04); < post_rebase_s
   ventana_fps_s: 1.0                     # s de cada ventana para la tasa instantánea de FPS
   # Huella del vehículo (model.sdf: chasis 0,20 × 0,11 m centrado en el origen; ruedas a ±0,07 m de 0,025 m de ancho)
   semiancho_vehiculo_m: 0.0825           # m, borde exterior de las ruedas
@@ -36,6 +38,7 @@ herramienta:
   limite_lateral_m: 0.2875               # 0,30 − 0,025/2: borde interior de la línea
   banda_reincorporacion_m: 0.03          # |d_real| que cuenta como reincorporado (RF-10, RNF-02)
   banda_sostenida_s: 0.5                 # s de simulación que |d_real| debe mantenerse en banda
+  # t_reincorporacion_s: desde la salida de AVANZAR_LATERAL (entrada a REINCORPORAR) hasta |d_real| <= banda sostenido
   salto_e_max: 0.25                      # |Δe| entre cuadros consecutivos que cuenta como salto (H-10 dinámico)
   # Visibilidad del obstáculo para el % de detección (RNF-03): el cubo está "visible" si cae en este rango
   visible_dist_min_m: 0.30               # m lente–cara

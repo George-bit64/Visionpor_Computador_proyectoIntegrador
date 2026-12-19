@@ -41,7 +41,7 @@ def correr(f, n, **kw):
 
 def llevar_a_evadir(f, x=0.0):
     """Lleva la FSM hasta EVADIR_OBSTACULO con un obstáculo grande. Devuelve la salida del último ciclo."""
-    return correr(f, f.p.n_cuadros_confirmar_obstaculo, det=True, x=x, area=AREA_GRANDE)
+    return correr(f, max(f.p.n_cuadros_confirmar_obstaculo, f.p.n_cuadros_recta), det=True, x=x, area=AREA_GRANDE)
 
 
 def llevar_a_avanzar(f):
@@ -53,12 +53,14 @@ def llevar_a_avanzar(f):
 def test_f01_confirma_en_n_cuadros():
     f = nueva()
     n = f.p.n_cuadros_confirmar_obstaculo
+    correr(f, f.p.n_cuadros_recta)                            # ya en recta: manda la confirmación del obstáculo
     s = correr(f, n - 1, det=True, area=AREA_GRANDE)
     assert s.estado is Estado.SEGUIR_PISTA and s.v == f.p.v_crucero and s.e_obj == 0.0
     s = f.actualizar(ent(det=True, area=AREA_GRANDE))
     assert s.estado is Estado.EVADIR_OBSTACULO and s.v == f.p.v_rebase
     # un cuadro aislado en medio reinicia el conteo
     f = nueva()
+    correr(f, f.p.n_cuadros_recta)
     correr(f, n - 1, det=True, area=AREA_GRANDE)
     f.actualizar(ent())
     assert correr(f, n - 1, det=True, area=AREA_GRANDE).estado is Estado.SEGUIR_PISTA
@@ -220,3 +222,52 @@ def test_parametros_invalidos(cambios):
 
 def test_parametros_de_produccion_son_validos():
     assert dataclasses.is_dataclass(construir(fsm.ParametrosFSM))
+
+
+E_CURVA = 0.6                    # |e| típico en curva (medido: media 0,56)
+E_E07 = 0.557                    # e con el que arrancó el rebase fallido de E-07
+
+
+def test_r01_en_curva_no_arranca_el_rebase():
+    f = nueva()
+    assert correr(f, 200, e=E_CURVA, det=True, area=AREA_GRANDE).estado is Estado.SEGUIR_PISTA
+
+
+def test_r02_al_volver_a_la_recta_arranca_y_elige_el_lado_por_x_norm():
+    f = nueva()
+    correr(f, 100, e=E_CURVA, det=True, area=AREA_GRANDE, x=-X_LADO)
+    s = correr(f, f.p.n_cuadros_recta - 1, det=True, area=AREA_GRANDE, x=X_LADO)
+    assert s.estado is Estado.SEGUIR_PISTA
+    s = f.actualizar(ent(det=True, area=AREA_GRANDE, x=X_LADO))
+    assert s.estado is Estado.EVADIR_OBSTACULO
+    assert s.e_obj == pytest.approx(-f.p.e_desplazamiento)
+
+
+def test_r03_el_contador_de_recta_se_reinicia_al_salir_de_la_banda():
+    f = nueva()
+    correr(f, f.p.n_cuadros_recta - 1, det=True, area=AREA_GRANDE)
+    f.actualizar(ent(e=f.p.e_max_inicio_rebase + 0.01, det=True, area=AREA_GRANDE))
+    assert correr(f, f.p.n_cuadros_recta - 1, det=True, area=AREA_GRANDE).estado is Estado.SEGUIR_PISTA
+    assert f.actualizar(ent(det=True, area=AREA_GRANDE)).estado is Estado.EVADIR_OBSTACULO
+
+
+def test_r04_regresion_e07_nunca_avanza_lateral_sin_haberse_movido():
+    f = nueva()
+    for _ in range(MAX_CICLOS):
+        s = f.actualizar(ent(e=E_E07, det=True, area=AREA_GRANDE))
+        assert s.estado is not Estado.AVANZAR_LATERAL
+
+
+def test_n_cuadros_estable_un_cruce_por_cero_corto_no_reincorpora():
+    """OT-04d CD-04: la mirada cruza el centro antes que el cuerpo; 5 cuadros en banda no bastan."""
+    f = nueva()
+    llevar_a_avanzar(f)
+    s = correr(f, f.p.n_cuadros_libre)
+    assert s.estado is Estado.REINCORPORAR
+    fuera = f.p.banda_e_estable + 0.05
+    rampa = int((f.p.distancia_ciega_m + f.p.distancia_rampa_m) / PASO_M) + 2
+    assert correr(f, rampa, e=-fuera).estado is Estado.REINCORPORAR       # rampa terminada, aún fuera de banda
+    assert correr(f, 5, e=0.0).estado is Estado.REINCORPORAR              # cruce por cero de 5 cuadros
+    assert correr(f, 1, e=fuera).estado is Estado.REINCORPORAR
+    assert correr(f, f.p.n_cuadros_estable - 1, e=0.0).estado is Estado.REINCORPORAR
+    assert correr(f, 1, e=0.0).estado is Estado.SEGUIR_PISTA

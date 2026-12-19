@@ -1,6 +1,6 @@
 # Parámetros de decisión y control (OT-04, Hito 3 Fase 3A). Clave = nombre del nodo (riesgo #5 del blueprint).
 # Sin valores por defecto en el código: si este archivo no carga, nodo_control no arranca.
-# Sustento numérico: OT-trabajo/OT-04_modelo_cinematico.py (uniciclo, 30 Hz, retardo 0,1 s, Y_L = 0,60 m).
+# Sustento numérico: modelo cinemático de uniciclo (30 Hz, retardo 0,1 s, Y_L = 0,60 m); ver README de rv_control.
 nodo_control:
   ros__parameters:
     # Tópicos (contrato técnico §4 y §6)
@@ -29,9 +29,15 @@ nodo_control:
     t_sin_datos_max_s: 0.4   # s sin /rv/pista_valida => PARADA_SEGURA (RF-11)
     t_pista_perdida_max_s: 0.5   # s de pista inválida continua => PARADA_SEGURA (RF-11)
     periodo_vigilancia_s: 0.05   # s; 10 muestras dentro de la ventana de 0,5 s
+    n_datos_armar_vigilancia: 5  # cuadros con reloj de simulación > 0 antes de vigilar «sin datos» (0,17 s a 30 Hz)
     # FSM de rebase (condiciones visuales, en cuadros)
     n_cuadros_confirmar_obstaculo: 3   # 0,1 s a 30 Hz; filtra detecciones aisladas (RNF-03 falsos positivos)
     area_inicio_rebase: 0.0026  # fracción de la imagen; cubo a ≈ 1,5 m lente–cara (pinhole). Holgura modelo 4,0 cm. Recalibrar en T5
+    # El rebase solo arranca en recta (D-09). Medido en la corrida sin obstáculo: |e| en recta media 0,06 / p95 0,27;
+    # en curva media 0,56 / p5 0,32. Con 0,25 se arrancaba aún girando (e = 0,21) y con el cubo a 1,5 m de la salida de la
+    # curva no queda distancia: con 0,10 / 15 el cubo debe estar a ≈ 1,92 m (E-06 y E-07: holgura 3,2 y 8,9 cm, 3/3).
+    e_max_inicio_rebase: 0.10   # |e| máximo (adimensional)
+    n_cuadros_recta: 15         # cuadros seguidos en la banda (0,5 s a 30 Hz)
     x_corredor_max: 0.6      # |x_norm| máximo para que el obstáculo cuente como "en el carril"
     x_lado_umbral: 0.02      # |x_norm| menor => lado_preferido (0,05 m de descentrado a 1 m ≈ 0,06)
     lado_preferido: "izquierda"
@@ -41,9 +47,13 @@ nodo_control:
     area_paso_min: 0.015     # mayor area_norm visto >= 0,015 (≈ 0,55 m) => salió por el borde inferior
     n_cuadros_libre: 3
     distancia_ciega_m: 0.50  # m comandados: 0,155 (rayo inferior) + 0,10 (cubo) + 0,19 (lente-trasera) + 0,05 margen
-    distancia_rampa_m: 1.00  # m comandados para llevar e_obj a 0
+    # Rampa y n_cuadros_estable (OT-04d D-2), pista_ovalada, cubo centrado en recta, arranque en x = -1,45, 3 corridas:
+    #   avance (m) | dist_inicio (m) | holgura (cm) | margen (cm) | |d| al volver (cm) | MAE 5 s (cm) | cumplen
+    #   1,44 (mín) |    1,24-1,28    |   2,8-3,0    |     3,3     |        3,3         |     1,33     |   3/3
+    #   1,87 (máx) |    1,58-1,59    |     3,8      |     3,2     |        3,2         |     1,32     |   3/3
+    distancia_rampa_m: 0.60  # m comandados para llevar e_obj a 0
     banda_e_estable: 0.05    # RNF-02: 3 cm / 0,30 m
-    n_cuadros_estable: 10
+    n_cuadros_estable: 30    # 1 s a 30 Hz: la mirada cruza el centro antes que el cuerpo y 10 cuadros no lo filtraban
     n_cuadros_pista_recuperada: 5
     obstaculo_edad_max_s: 0.2   # s; un /rv/obstaculo más viejo no se usa
     periodo_log_s: 5.0       # s (reloj de pared); el log se emite dentro del ciclo de control

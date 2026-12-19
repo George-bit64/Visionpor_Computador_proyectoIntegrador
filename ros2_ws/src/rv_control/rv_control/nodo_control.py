@@ -27,6 +27,7 @@ from std_msgs.msg import Bool, Float32, Float32MultiArray, String
 
 from rv_control import controlador as ctl
 from rv_control import fsm_rebase as fsm
+from rv_control.vigilancia import ArmadoVigilancia
 
 PROFUNDIDAD_QOS = 10             # depth de suscriptores y publicadores fiables
 MS_POR_S = 1000.0                # conversión de s a ms
@@ -60,8 +61,11 @@ TIPOS: Dict[str, Parameter.Type] = {
     "t_sin_datos_max_s": Parameter.Type.DOUBLE,
     "t_pista_perdida_max_s": Parameter.Type.DOUBLE,
     "periodo_vigilancia_s": Parameter.Type.DOUBLE,
+    "n_datos_armar_vigilancia": Parameter.Type.INTEGER,
     "n_cuadros_confirmar_obstaculo": Parameter.Type.INTEGER,
     "area_inicio_rebase": Parameter.Type.DOUBLE,
+    "e_max_inicio_rebase": Parameter.Type.DOUBLE,
+    "n_cuadros_recta": Parameter.Type.INTEGER,
     "x_corredor_max": Parameter.Type.DOUBLE,
     "x_lado_umbral": Parameter.Type.DOUBLE,
     "lado_preferido": Parameter.Type.STRING,
@@ -81,7 +85,7 @@ TIPOS: Dict[str, Parameter.Type] = {
 CAMPOS_PID = ("kp", "ki", "kd", "alfa_derivada", "integral_max", "escalar_kp_con_v", "omega_max", "dt_min_s",
               "dt_max_s", "v_crucero")
 CAMPOS_FSM = ("v_crucero", "v_rebase", "v_recuperacion", "n_cuadros_confirmar_obstaculo", "area_inicio_rebase",
-              "x_corredor_max", "x_lado_umbral", "lado_preferido", "e_desplazamiento", "banda_e_lateral",
+              "e_max_inicio_rebase", "n_cuadros_recta", "x_corredor_max", "x_lado_umbral", "lado_preferido", "e_desplazamiento", "banda_e_lateral",
               "n_cuadros_lateral", "area_paso_min", "n_cuadros_libre", "distancia_ciega_m", "distancia_rampa_m",
               "banda_e_estable", "n_cuadros_estable", "n_cuadros_pista_recuperada")
 
@@ -121,6 +125,8 @@ class NodoControl(Node):
         self.t_ultimo_dato: Optional[float] = None   # tiempo de la última /rv/pista_valida (s)
         self.t_ultima_valida: Optional[float] = None # tiempo de la última /rv/pista_valida = True (s)
         self.t_ciclo_previo: Optional[float] = None
+        self.n_datos = 0                             # mensajes de /rv/pista_valida recibidos
+        self.armado = ArmadoVigilancia(v["n_datos_armar_vigilancia"])
         self.v_cmd_previa = 0.0                      # velocidad que el propio nodo publicó en el ciclo anterior (m/s)
         self.estado_previo = self.fsm.estado
         self._reiniciar_contadores()
@@ -167,6 +173,15 @@ class NodoControl(Node):
         """Tiempo de simulación actual (con ``use_sim_time``). Salida: s."""
         return self.get_clock().now().nanoseconds / 1e9
 
+    def _comprobar_reloj(self, t: float) -> None:
+        """Si el reloj de simulación retrocede, olvida las marcas de tiempo y desarma la vigilancia. Entrada: t (s)."""
+        if not self.armado.retrocedio(t):
+            return
+        self.get_logger().warn(f"RF-11: el reloj retrocedió (ahora={t:.3f} s); vigilancia desarmada")
+        self.armado.reiniciar()
+        self.t_primer_dato = self.t_ultimo_dato = self.t_ultima_valida = None
+        self.t_ciclo_previo = self.t_obst = None
+
     def al_error(self, msg: Float32) -> None:
         """Guarda el último error lateral. Entrada: Float32 (adimensional)."""
         self.e = float(msg.data)
@@ -189,11 +204,14 @@ class NodoControl(Node):
         t_ini = time.perf_counter()
         t = self._ahora_s()
         v = self.v
-        if self.t_primer_dato is None:
-            self.t_primer_dato = t
-        self.t_ultimo_dato = t
-        if msg.data:
-            self.t_ultima_valida = t
+        self.n_datos += 1
+        self._comprobar_reloj(t)
+        if self.armado.registrar(t):                 # con el reloj en 0 (sin /clock) no se guardan marcas de tiempo
+            if self.t_primer_dato is None:
+                self.t_primer_dato = t
+            self.t_ultimo_dato = t
+            if msg.data:
+                self.t_ultima_valida = t
         dt = 0.0 if self.t_ciclo_previo is None else min(max(t - self.t_ciclo_previo, 0.0), v["dt_max_s"])
         self.t_ciclo_previo = t
         if self.t_obst is None:
@@ -238,18 +256,20 @@ class NodoControl(Node):
         ``t_pista_perdida_max_s`` (tiempos de simulación), publica un ``Twist`` nulo y fuerza PARADA_SEGURA.
         Sin entradas ni salidas.
         """
-        if self.t_ultimo_dato is None:
-            return                                  # todavía no ha llegado ningún dato: el vehículo no se ha movido
         t = self._ahora_s()
+        self._comprobar_reloj(t)
+        if self.t_ultimo_dato is None:
+            return                                  # aún no llegó ningún dato con el reloj de simulación en marcha
         v = self.v
         t_valida = self.t_ultima_valida if self.t_ultima_valida is not None else self.t_primer_dato
-        sin_datos = (t - self.t_ultimo_dato) > v["t_sin_datos_max_s"]
+        sin_datos = self.armado.armada and (t - self.t_ultimo_dato) > v["t_sin_datos_max_s"]
         sin_pista = (t - t_valida) > v["t_pista_perdida_max_s"]
         if not (sin_datos or sin_pista):
             return
         if self.fsm.estado is not fsm.Estado.PARADA_SEGURA:
             motivo = "sin datos de percepción" if sin_datos else "pista perdida"
-            self.get_logger().warn(f"RF-11: {motivo}; PARADA_SEGURA")
+            self.get_logger().warn(f"RF-11: {motivo}; PARADA_SEGURA (ahora={t:.3f} s, t_ultimo_dato={self.t_ultimo_dato:.3f} s, "
+                                   f"t_primer_dato={self.t_primer_dato:.3f} s, datos={self.n_datos})")
             self.fsm.forzar_parada()
             self.pid.reiniciar()
             self.estado_previo = self.fsm.estado

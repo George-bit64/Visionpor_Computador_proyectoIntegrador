@@ -9,6 +9,7 @@ izquierda del obstáculo es ``e_obj < 0``.
 Tabla de transiciones (idéntica al README de ``rv_control``):
 
     SEGUIR_PISTA     → EVADIR_OBSTACULO   obstáculo grande en el corredor ``n_cuadros_confirmar_obstaculo`` cuadros
+                                          Y |e| ≤ e_max_inicio_rebase ``n_cuadros_recta`` cuadros (solo en recta)
     EVADIR_OBSTACULO → AVANZAR_LATERAL    |e − e_obj| ≤ banda_e_lateral durante ``n_cuadros_lateral`` cuadros
     EVADIR/AVANZAR   → REINCORPORAR       obstáculo sin verse ``n_cuadros_libre`` cuadros (con espera ciega si salió
                                           por el borde inferior; sin ella si se perdió lejos: rebase abortado)
@@ -60,6 +61,8 @@ class ParametrosFSM:
     v_recuperacion: float
     n_cuadros_confirmar_obstaculo: int
     area_inicio_rebase: float
+    e_max_inicio_rebase: float
+    n_cuadros_recta: int
     x_corredor_max: float
     x_lado_umbral: float
     lado_preferido: str
@@ -86,10 +89,12 @@ class ParametrosFSM:
             raise ValueError("se exige area_paso_min > area_inicio_rebase")
         if self.lado_preferido not in LADOS:
             raise ValueError(f"lado_preferido='{self.lado_preferido}' debe ser uno de {LADOS}")
-        enteros = (self.n_cuadros_confirmar_obstaculo, self.n_cuadros_lateral, self.n_cuadros_libre,
+        enteros = (self.n_cuadros_confirmar_obstaculo, self.n_cuadros_recta, self.n_cuadros_lateral, self.n_cuadros_libre,
                    self.n_cuadros_estable, self.n_cuadros_pista_recuperada)
         if any(int(n) != n or n < MIN_CUADROS for n in enteros):
             raise ValueError(f"todos los n_cuadros_* deben ser enteros >= {MIN_CUADROS}")
+        if not 0.0 < self.e_max_inicio_rebase < self.e_desplazamiento:
+            raise ValueError("se exige 0 < e_max_inicio_rebase < e_desplazamiento")
         if self.distancia_ciega_m < 0.0 or self.distancia_rampa_m <= 0.0:
             raise ValueError("distancia_ciega_m debe ser >= 0 y distancia_rampa_m > 0")
         if min(self.x_corredor_max, self.x_lado_umbral, self.banda_e_lateral, self.banda_e_estable) < 0.0:
@@ -141,6 +146,7 @@ class FSMRebase:
     def _reiniciar_episodio(self) -> None:
         """Pone a cero los contadores y la memoria del rebase en curso. Sin entradas ni salidas."""
         self._c_confirmar = 0
+        self._c_recta = 0
         self._c_lateral = 0
         self._c_libre = 0
         self._c_estable = 0
@@ -225,12 +231,17 @@ class FSMRebase:
         return self._salida()
 
     def _ciclo_seguir(self, ent: EntradaFSM) -> None:
-        """SEGUIR_PISTA: confirma un obstáculo grande dentro del corredor durante N cuadros seguidos."""
+        """SEGUIR_PISTA: confirma un obstáculo grande en el corredor y que el vehículo está en recta.
+
+        El rebase solo arranca con |e| ≤ e_max_inicio_rebase durante ``n_cuadros_recta`` cuadros seguidos: en curva |e|
+        es grande, el cubo se ve corrido y el lado de paso se elegiría mal (D-09). Entrada: EntradaFSM.
+        """
         p = self.p
         visible = ent.obst_fresco and ent.obst_detectado
         en_corredor = visible and ent.area_norm >= p.area_inicio_rebase and abs(ent.x_norm) <= p.x_corredor_max
         self._c_confirmar = self._c_confirmar + 1 if en_corredor else 0
-        if self._c_confirmar >= p.n_cuadros_confirmar_obstaculo:
+        self._c_recta = self._c_recta + 1 if abs(ent.e) <= p.e_max_inicio_rebase else 0
+        if self._c_confirmar >= p.n_cuadros_confirmar_obstaculo and self._c_recta >= p.n_cuadros_recta:
             self._reiniciar_episodio()
             self._e_obj_rebase = self._elegir_lado(ent.x_norm)
             self._area_max = ent.area_norm

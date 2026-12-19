@@ -1,7 +1,7 @@
 # Bitácora de cambios por hito (Anexo E · AUD-OT02b H-11)
 
 Una fila por cambio. «Commit» es el hash corto del historial de `main`; en OT-04 los commits los ejecuta el líder, por lo que
-la columna trae el número del commit propuesto en `OT-trabajo/OT-04_Hito3_FaseA_Control_Rebase_Metricas.md` (§4) hasta que se
+la columna trae el número del commit propuesto en la orden OT-04 (§4) hasta que se
 reemplace por el hash real. Autor = autor del commit (reparto de autoría del equipo).
 
 ## OT-02 · Hito 2, Fase A · Cámara y percepción
@@ -46,3 +46,26 @@ reemplace por el hash real. Autor = autor del commit (reparto de autoría del eq
 > Hallazgo de la ejecución de OT-04 (T2): los cuadros `cuadro_<mundo>.png` de OT-02 que se creían «sin obstáculo» tienen la caja
 > en su pose por defecto (1,86 m delante de la lente) y el detector la ve (`area_norm` ≈ 0,002). Para O-05 se capturaron cuadros
 > nuevos `cuadro_sin_obstaculo_<mundo>.png` con la caja fuera de la vista.
+
+## OT-04c · Cierre de la Fase 3A (hasta C-06)
+
+| Fecha | Autor | Cambio | Hallazgo | Commit |
+|---|---|---|---|---|
+| 2026-12-18 | Marcos Niola | Ventana geométrica del obstáculo y escenarios E-01…E-12 | H-20 (C-02) | propuesto OT-04c #1 |
+| 2026-12-18 | Pablo De la Torre | Sello de trazabilidad, `mae_5s_post_m`, RF-09 y CA-13 en dos líneas | H-21, H-24 (C-01, C-06) | propuesto OT-04c #2 |
+| 2026-12-18 | Jorge Vizcaino | Sin citas a órdenes de trabajo en YAML y README; limitación de E-07 | H-25 (C-01, C-04) | propuesto OT-04c #3 |
+| 2026-12-18 | Jorge Vizcaino | Barrido de rampa: ninguna cumple, se mantiene 1,00 m | D-08 (C-03) | propuesto OT-04c #4 |
+
+## OT-04d · Rampa y rebase tras curva
+
+| Fecha | Autor | Cambio | Hallazgo | Commit |
+|---|---|---|---|---|
+| 2026-12-18 | Marcos Niola | Arranque de los escenarios en x = −1,45 y distancia mínima de 1,30 m | D-10 | propuesto OT-04c #1 |
+| 2026-12-18 | Jorge Vizcaino | Rampa 0,6 m y `n_cuadros_estable` 30; prueba del cruce por cero; E-07 queda como limitación | D-08', D-09' | propuesto OT-04c #3 |
+
+## OT-04e · Arranque de RF-11 y obstáculo tras curva
+
+| Fecha | Autor | Cambio | Hallazgo | Commit |
+|---|---|---|---|---|
+| 2026-12-18 | Jorge Vizcaino | La vigilancia «sin datos» se arma con el reloj de simulación en marcha (`vigilancia.py`) | E-1, RF-11 | propuesto #3 |
+| 2026-12-18 | Marcos Niola | El rebase solo arranca en recta (0,10 / 15); E-06 y E-07 al máximo de la ventana | E-2, C-04 | propuesto #1 y #3 |

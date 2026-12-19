@@ -284,22 +284,97 @@ def pose_obstaculo_escenario(esc: dict, pose_inicial: dict, pista: dict) -> Tupl
     return pose_con_lateral(s, esc.get("lateral_m", 0.0), longitud, radio)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Ventana de posiciones del obstáculo en recta (OT-04c C-02, H-20)
+# ---------------------------------------------------------------------------------------------------------------
+TRAMOS_RECTA = ("recta_inferior", "recta_superior")
+AVANCES_SIMBOLICOS = ("minimo", "centro", "maximo")
+TOL_VENTANA_M = 1e-6             # tolerancia de redondeo al comparar con los límites de la ventana
+
+
+def ventana_obstaculo(rampa_m: float, cfg: dict, tramo_recta: str = "recta_inferior") -> Tuple[float, float]:
+    """Intervalo de ``avance_m`` (centro del cubo) en el que el rebase termina dentro de la recta.
+
+    El rebase termina, referido al origen del modelo, en ``x_cara − (dist_perdida_cubo + avance_lente) + distancia_ciega +
+    rampa``: el detector pierde el cubo cuando su cara está a ``dist_perdida_cubo_m`` de la lente y desde ahí se comandan la
+    espera ciega y la rampa. Ese punto debe quedar a ``margen_curva_m`` o más de la entrada de la curva. El mínimo deja
+    ``dist_min_inicio_m`` entre la lente y la cara al empezar el tramo.
+
+    Entradas: rampa (m); ``cfg`` con las claves ``longitud_recta``, ``x_inicial`` (m, pose de arranque),
+    ``lado_obstaculo_m``, ``avance_lente_m``, ``dist_perdida_cubo_m``, ``distancia_ciega_m``, ``margen_curva_m`` y
+    ``dist_min_inicio_m``; tramo. Salida: (avance_min_m, avance_max_m), medidos desde la pose inicial (recta inferior) o
+    desde la entrada de la recta superior.
+    """
+    medio_cubo = cfg["lado_obstaculo_m"] / MITAD
+    despues_de_la_cara = cfg["distancia_ciega_m"] - cfg["dist_perdida_cubo_m"] - cfg["avance_lente_m"] + rampa_m
+    if tramo_recta == "recta_inferior":
+        hasta_curva = cfg["longitud_recta"] / MITAD - cfg["x_inicial"]
+    else:
+        hasta_curva = cfg["longitud_recta"]
+    maximo = hasta_curva - cfg["margen_curva_m"] - despues_de_la_cara + medio_cubo
+    minimo = cfg["dist_min_inicio_m"] + cfg["avance_lente_m"] + medio_cubo
+    return minimo, maximo
+
+
+def resolver_avance(esc: dict, rampa_m: float, cfg: dict) -> Tuple[dict, Optional[bool], Optional[Tuple[float, float]]]:
+    """Sustituye un ``avance_m`` simbólico y comprueba la ventana.
+
+    Entradas: escenario del YAML, rampa (m) y configuración de ``ventana_obstaculo``. Salida: (escenario con ``avance_m``
+    numérico, ventana_ok, ventana); en curva devuelve (escenario, None, None).
+    """
+    if esc["tramo"] not in TRAMOS_RECTA:
+        return esc, None, None
+    minimo, maximo = ventana_obstaculo(rampa_m, cfg, esc["tramo"])
+    avance = esc["avance_m"]
+    if isinstance(avance, str):
+        if avance not in AVANCES_SIMBOLICOS:
+            raise ValueError(f"avance_m='{avance}' debe ser un número o uno de {AVANCES_SIMBOLICOS}")
+        avance = {"minimo": minimo, "centro": (minimo + maximo) / MITAD, "maximo": maximo}[avance]
+    ok = minimo <= maximo and minimo - TOL_VENTANA_M <= avance <= maximo + TOL_VENTANA_M
+    return {**esc, "avance_m": avance}, ok, (minimo, maximo)
+
+
+def configuracion_ventana(pista: dict, escenarios: dict, metricas: dict, control: dict) -> dict:
+    """Reúne las constantes de la ventana. Entradas: secciones ``pista``, ``escenarios_rebase``, ``herramienta``
+    (``metricas.yaml``) y los parámetros de ``nodo_control``. Salida: diccionario para ``ventana_obstaculo``."""
+    return {"longitud_recta": pista["longitud_recta"], "x_inicial": escenarios["pose_inicial_rebase"]["x"],
+            "lado_obstaculo_m": escenarios["lado_obstaculo_m"], "avance_lente_m": metricas["avance_lente_m"],
+            "dist_perdida_cubo_m": escenarios["dist_perdida_cubo_m"], "distancia_ciega_m": control["distancia_ciega_m"],
+            "margen_curva_m": escenarios["margen_curva_m"], "dist_min_inicio_m": escenarios["dist_min_inicio_m"]}
+
+
 def main() -> int:
-    """Imprime ``x y yaw`` de la pose del obstáculo de un escenario. Salida: código de salida (0 = correcto)."""
+    """Imprime ``x y yaw`` de la pose del obstáculo de un escenario; en recta verifica antes la ventana.
+
+    Salida: 0 si correcto; 1 si el escenario no existe; 3 si queda fuera de la ventana. El detalle de la ventana va a
+    la salida de error.
+    """
     ap = argparse.ArgumentParser(description="Pose del obstáculo de un escenario de rebase")
     ap.add_argument("--pista-yaml", required=True)
     ap.add_argument("--escenarios", required=True)
+    ap.add_argument("--metricas", required=True, help="metricas.yaml (avance de la lente)")
+    ap.add_argument("--control-yaml", required=True, help="control.yaml (distancia ciega y rampa)")
+    ap.add_argument("--rampa", type=float, help="rampa (m) si se sobrescribe la de control.yaml")
     ap.add_argument("--id", required=True)
     args = ap.parse_args()
-    with open(args.pista_yaml, encoding="utf-8") as f:
-        pista = yaml.safe_load(f)["pista"]
-    with open(args.escenarios, encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)["escenarios_rebase"]
+    leidos = []
+    for ruta in (args.pista_yaml, args.escenarios, args.metricas, args.control_yaml):
+        with open(ruta, encoding="utf-8") as f:
+            leidos.append(yaml.safe_load(f))
+    pista, cfg, metricas = leidos[0]["pista"], leidos[1]["escenarios_rebase"], leidos[2]["herramienta"]
+    control = leidos[3]["nodo_control"]["ros__parameters"]
     esc = next((e for e in cfg["escenarios"] if e["id"] == args.id), None)
     if esc is None:
         print(f"escenario {args.id} no existe", file=sys.stderr)
         return 1
-    x, y, yaw = pose_obstaculo_escenario(esc, cfg["pose_inicial"], pista)
+    rampa = args.rampa if args.rampa is not None else control["distancia_rampa_m"]
+    esc, ok, ventana = resolver_avance(esc, rampa, configuracion_ventana(pista, cfg, metricas, control))
+    if ok is not None:
+        print(f"{args.id}: avance_m={esc['avance_m']:.3f} rampa={rampa:.2f} ventana=[{ventana[0]:.3f}, {ventana[1]:.3f}] "
+              f"ventana_ok={ok}", file=sys.stderr)
+        if not ok:
+            return 3
+    x, y, yaw = pose_obstaculo_escenario(esc, cfg["pose_inicial_rebase"], pista)
     print(f"{x:.6f} {y:.6f} {yaw:.6f}")
     return 0
 

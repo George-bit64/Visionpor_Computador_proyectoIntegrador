@@ -2,12 +2,12 @@
 # Campaña de rebase (OT-04 T4-5): 10 escenarios por mundo + 1 corrida sin obstáculo de 2 vueltas (falsos positivos).
 # HERRAMIENTA de medición, fuera de los paquetes. Dentro del contenedor, con IGN_IP=127.0.0.1 exportado.
 # Uso:  bash /rv/herramientas/campania_rebase.sh <mundo_sin_.sdf> [ID ...]
-#   sin lista de ID: E-01 … E-10 y la corrida sin obstáculo; con lista: solo esos (SIN = corrida sin obstáculo).
+#   sin lista de ID: E-01 … E-12 y la corrida sin obstáculo; con lista: solo esos (SIN = corrida sin obstáculo).
 # IDs especiales: SIN (2 vueltas sin obstáculo) y RF05 (vehículo a d0 = +0,15 m, mide el tiempo hasta |d| <= 3 cm).
 # Variables opcionales: CTL_EXTRA="-p kp:=0.4 -p kd:=0.03" (sobrescribe parámetros de control, para el ajuste T5),
 #   SUFIJO=_k04 (se añade a la etiqueta de cada corrida), VUELTAS_ARG="--n-vueltas 1".
 # Salidas: docker/salida/metricas/<ID>_<mundo>/ y docker/salida/metricas/rebases_<mundo>.csv (consolidado).
-# Por escenario: pose del obstáculo con set_pose, vehículo en la pose inicial, nodo_control NUEVO (FSM limpia), evaluador
+# Por escenario: pose del obstáculo con set_pose, vehículo en pose_inicial_rebase, nodo_control NUEVO (FSM limpia), evaluador
 # con --hasta-rebase. La simulación, nodo_percepcion y nodo_obstaculo se lanzan una sola vez por mundo.
 # No usa set -u: /opt/ros/humble/setup.bash referencia variables no definidas.
 MUNDO=${1:?uso: campania_rebase.sh <mundo> [ID ...]}
@@ -29,7 +29,7 @@ source /rv/ros2_ws/install/setup.bash
 # Estado limpio: cada escenario se corre con un simulador NUEVO (un set_pose no borra la velocidad ni el yaw del vehículo y
 # el ID anterior contaminaba el siguiente). El script se llama a sí mismo con UNICO=1 por ID y luego consolida.
 if [ -z "$UNICO" ]; then
-  if [ $# -eq 0 ]; then IDS_TODOS="E-01 E-02 E-03 E-04 E-05 E-06 E-07 E-08 E-09 E-10 SIN"; else IDS_TODOS="$@"; fi
+  if [ $# -eq 0 ]; then IDS_TODOS="E-01 E-02 E-03 E-04 E-05 E-06 E-07 E-11 E-12 E-08 E-09 E-10 SIN"; else IDS_TODOS="$@"; fi
   FALLOS_TOTAL=0
   for ID in $IDS_TODOS; do
     UNICO=1 bash "$0" "$MUNDO" "$ID"; FALLOS_TOTAL=$((FALLOS_TOTAL + $?))
@@ -74,11 +74,12 @@ done
 [ $LISTO = 1 ] || { echo "el simulador no arrancó en ${ESPERA_ARRANQUE_S} s"; matar $PID_OBST $PID_SIM; exit 2; }
 
 if [ $# -eq 0 ]; then
-  IDS="E-01 E-02 E-03 E-04 E-05 E-06 E-07 E-08 E-09 E-10 SIN"
+  IDS="E-01 E-02 E-03 E-04 E-05 E-06 E-07 E-11 E-12 E-08 E-09 E-10 SIN"
 else
   IDS="$@"
 fi
 read -r X0 Y0 YAW0 < <(python3 -c "import yaml; c = yaml.safe_load(open('$ESCENARIOS'))['escenarios_rebase']['pose_inicial']; print(c['x'], c['y'], c['yaw'])")
+read -r XR YR YAWR < <(python3 -c "import yaml; c = yaml.safe_load(open('$ESCENARIOS'))['escenarios_rebase']['pose_inicial_rebase']; print(c['x'], c['y'], c['yaw'])")
 read -r XF YF < <(python3 -c "import yaml; c = yaml.safe_load(open('$ESCENARIOS'))['escenarios_rebase']['obstaculo_fuera']; print(c['x'], c['y'])")
 FALLOS=0
 for ID in $IDS; do
@@ -93,11 +94,22 @@ for ID in $IDS; do
     poner_modelo obstaculo $XF $YF 0
     ARGS_EVAL="--sin-obstaculo --hasta-banda"
   else
-    read -r OX OY OYAW < <(python3 $HERR/geometria_pista.py --pista-yaml $PISTA --escenarios $ESCENARIOS --id $ID)
+    # la rampa efectiva (CTL_EXTRA) define la ventana; fuera de ella la corrida se ABORTA (OT-04c C-02)
+    RAMPA=$(echo "$CTL_EXTRA" | sed -n 's/.*distancia_rampa_m:=\([0-9.]*\).*/\1/p')
+    if ! POSE=$(python3 $HERR/geometria_pista.py --pista-yaml $PISTA --escenarios $ESCENARIOS --metricas $HERR/metricas.yaml \
+          --control-yaml $PARAMS_CTL ${RAMPA:+--rampa $RAMPA} --id $ID); then
+      echo "ABORTADO: $ID no existe o queda fuera de la ventana geométrica"; matar $PID_OBST $PID_SIM; exit 3
+    fi
+    read -r OX OY OYAW <<< "$POSE"
     poner_modelo obstaculo $OX $OY $OYAW
-    ARGS_EVAL="--escenario $ID --hasta-rebase"
+    poner_modelo rv $XR $YR $YAWR    # los escenarios E-xx arrancan en pose_inicial_rebase (OT-04d D-10)
+    ARGS_EVAL="--obst-x $OX --obst-y $OY --hasta-rebase"
   fi
   sleep $ESPERA_ASENTAR_S
+  # nodo_control no se lanza hasta que la percepción publique (OT-04d D-1)
+  if ! timeout $ESPERA_ARRANQUE_S ros2 topic echo --once /rv/pista_valida > /dev/null 2>&1; then
+    echo "ABORTADO: sin /rv/pista_valida en ${ESPERA_ARRANQUE_S} s"; matar $PID_OBST $PID_SIM; exit 2
+  fi
   # el evaluador se lanza ANTES que nodo_control para no perder el inicio del primer episodio
   python3 $HERR/evaluador_metricas.py --config $HERR/metricas.yaml --mundo $MUNDO --etiqueta $ETQ $ARGS_EVAL \
     > $LOGS/campania_${MUNDO}_${ETQ}_eval.log 2>&1 &

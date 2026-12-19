@@ -4,6 +4,7 @@ import os
 import sys
 
 import pytest
+import yaml
 
 sys.path.insert(0, os.path.dirname(__file__))
 import geometria_pista as gp  # noqa: E402
@@ -65,3 +66,45 @@ def test_pose_obstaculo_escenario():
     assert (x, y) == pytest.approx((0.8, -1.0))                 # = pose por defecto del obstáculo en el mundo
     x, y, _ = gp.pose_obstaculo_escenario({"tramo": "curva", "phi_deg": 90.0, "lateral_m": 0.0}, inicial, pista)
     assert (x, y) == pytest.approx((2.5, 0.0))
+
+
+# Constantes de la ventana leídas de los YAML reales (sin duplicar valores)
+def _cfg_ventana():
+    raiz = os.path.join(os.path.dirname(__file__), "..", "ros2_ws", "src")
+    leer = lambda ruta: yaml.safe_load(open(ruta, encoding="utf-8"))
+    aqui = os.path.dirname(__file__)
+    esc = leer(os.path.join(aqui, "escenarios_rebase.yaml"))["escenarios_rebase"]
+    cfg = gp.configuracion_ventana(leer(os.path.join(raiz, "rv_gazebo", "config", "pista.yaml"))["pista"], esc,
+                                   leer(os.path.join(aqui, "metricas.yaml"))["herramienta"],
+                                   leer(os.path.join(raiz, "rv_control", "config", "control.yaml"))["nodo_control"]["ros__parameters"])
+    return cfg, esc
+
+
+def test_la_ventana_se_encoge_al_crecer_la_rampa():
+    cfg, _ = _cfg_ventana()
+    maximos = [gp.ventana_obstaculo(r, cfg)[1] for r in (0.6, 0.8, 1.0)]
+    assert maximos[0] > maximos[1] > maximos[2]
+    # Con la pérdida del cubo MEDIDA (-0,02 m) y el arranque en x = -1,45 el máximo con rampa 1,0 es 1,47 m.
+    assert 1.42 <= gp.ventana_obstaculo(1.0, cfg)[1] <= 1.52
+
+
+def test_ventana_con_rampa_corta_tiene_ancho_suficiente_y_usa_la_pose_de_rebase():
+    cfg, esc = _cfg_ventana()
+    minimo, maximo = gp.ventana_obstaculo(0.6, cfg)
+    assert maximo - minimo >= 0.15                                     # OT-04d D-1
+    assert cfg["x_inicial"] == esc["pose_inicial_rebase"]["x"]
+    assert cfg["dist_min_inicio_m"] == esc["dist_min_inicio_m"]
+
+
+def test_escenarios_en_recta_dentro_de_la_ventana():
+    cfg, esc = _cfg_ventana()
+    for rampa in (0.6, 0.8, 1.0):
+        for e in esc["escenarios"]:
+            _, ok, _ = gp.resolver_avance(e, rampa, cfg)
+            assert ok is None or ok, (rampa, e["id"])
+
+
+def test_avance_fuera_de_ventana_se_detecta():
+    cfg, _ = _cfg_ventana()
+    _, ok, _ = gp.resolver_avance({"id": "X", "tramo": "recta_inferior", "avance_m": 2.5}, 1.0, cfg)
+    assert ok is False

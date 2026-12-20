@@ -1,6 +1,6 @@
 # Resultados del Hito 3 · campaña con la configuración congelada
 
-Generado por `herramientas/consolidar_campania.py`; ningún número está escrito a mano.
+Generado por `herramientas/consolidar_campania.py`; ningún número está escrito a mano, salvo la sección «Nota de auditoría (AUD-C07)», agregada a mano con datos de `muestras.csv`.
 
 Trazabilidad: `commit=ec9229a yaml_sha=control:f18340cc7c99,percepcion:320548641321 codigo_sha=cfa041f85c48`. Corridas válidas: 105; rechazadas por sello distinto: 0.
 
@@ -94,7 +94,14 @@ Trazabilidad: `commit=ec9229a yaml_sha=control:f18340cc7c99,percepcion:320548641
 | E-10 (curva) | pista_ovalada | 1 | 0/1 | — | — | — | — | — | — | 0/1 |
 | E-10 (curva) | pista_ovalada_luz_baja | 1 | 0/1 | — | — | — | — | — | — | 0/1 |
 | E-10 (curva) | pista_ovalada_luz_alta | 1 | 0/1 | — | — | — | — | — | — | 0/1 |
-- Colisión: el robot empuja el cubo de t≈22 s a 120 s en los 3 mundos; CA-12 NO CUMPLE (limitación L-08)
+
+## Nota de auditoría (AUD-C07) · agregada a mano, no la genera el consolidador
+
+- **E-10 (curva 90°), 3 mundos: colisión.** El gate C-04 bloquea el rebase y el robot sigue en `SEGUIR_PISTA`: choca con el cubo y lo empuja de t≈22 s a 120 s, a 0,20 m/s (≈ 2.900 muestras con holgura ≤ 0 en `E-10_*/muestras.csv`). El evaluador imprime «CA-08 CUMPLE» porque solo mide la holgura dentro de un rebase. Veredicto: **CA-12 NO CUMPLE (colisión)**. Limitación L-08.
+- **E-08 (curva 30°), 3 mundos: roce** de 0,4 cm durante 1,3 s en `REINCORPORAR`. CA-12 NO CUMPLE.
+- **E-09 (curva 60°), 3 mundos: sale de la pista** 11 cm (CA-08). CA-12 NO CUMPLE.
+- La fila CA-12 «12/12 exitosos, 0 contactos» de la tabla de criterios cuenta **solo los escenarios en recta** (E-01…E-07, E-11, E-12).
+- Entorno de la campaña: laptop i7-1255U, WSL2, render por software (`LIBGL_ALWAYS_SOFTWARE=1`), FPS de pared p5 24–27. Ver `docker/salida/equipo_tommy.txt`.
 
 ## Limitaciones medidas
 

@@ -32,9 +32,29 @@ nodo_percepcion:
     n_franjas: 3
     pesos_franjas: [0.5, 0.3, 0.2]       # de lejana a cercana; misma longitud que n_franjas
     area_min_frac: 0.3                   # fracción del área esperada de línea por franja
-    tolerancia_ancho_frac: 0.25          # tolerancia del par de líneas vs. ancho esperado
+    sep_par_min_frac: 0.75               # razón separación/esperada mínima; en curva la separación por fila solo crece. AUD-OT02b H-10
+    sep_par_max_frac: 1.55               # medido en curva R=1 m: 1,47/1,30/1,22 (franjas 0/1/2) + 5 % de margen. AUD-OT02b H-10
     min_franjas_validas: 2
     # Registro
+    periodo_log_s: 5.0                   # s (reloj de pared)
+
+# Detector de obstáculo rojo (OT-04 T2). Clave = nombre del nodo (riesgo #5). Sin valores por defecto en el código.
+# s_min, v_min y area_min_norm se confirman con los valores HSV medidos de la caja en los 3 mundos (OT-04 T5).
+nodo_obstaculo:
+  ros__parameters:
+    topico_imagen: "/camera/image_raw"
+    topico_obstaculo: "/rv/obstaculo"    # Float32MultiArray [detectado, x_norm, area_norm]
+    publicar_depuracion: true            # apagable en la prueba de carga
+    topico_depuracion: "/rv/obstaculo/depuracion"
+    roi_obst_fila_sup_frac: 0.15         # fila 36; horizonte en la fila ≈ 31 con 25°/80° (pinhole). Excluye fondo lejano
+    h_bajo_1: 0                          # OpenCV H en [0, 180]; el rojo cruza el 0
+    h_alto_1: 10
+    h_bajo_2: 170
+    h_alto_2: 180
+    s_min: 100                           # 0-255; caja medida S mín. 105-121 en los 3 mundos; el blanco tiene S = 0 (OT-04 T5-1)
+    v_min: 35                            # 0-255; caja medida V mín. 42 (luz baja), 68 (normal), 82 (alta) (OT-04 T5-1)
+    morf_kernel_px: 3                    # px; apertura que elimina píxeles aislados
+    area_min_norm: 0.0005                # fracción de la imagen ≈ 38 px; el cubo a 2 m ocupa ≈ 0,0015 (pinhole OT-04)
     periodo_log_s: 5.0                   # s (reloj de pared)
 
 # Utilidad capturar_cuadro (T2-6). El nombre del mundo para el archivo se da con  -p mundo:=<archivo_sin_.sdf>

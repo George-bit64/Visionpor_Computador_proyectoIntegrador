@@ -1,0 +1,32 @@
+# Escenarios de rebase y corrida sin obstáculo (OT-04 T4-5; reescritos en OT-04c C-02). Los leen campania_rebase.sh
+# (vía geometria_pista.py) y las pruebas. Geometría: rv_gazebo/config/pista.yaml. El vehículo arranca en la pose inicial
+# de pose_inicial_rebase (escenarios E-xx) o la del mundo (SIN, RF-05, RF-11), rumbo +x, y recorre el óvalo en sentido ANTIHORARIO. lateral_m: + a la DERECHA del sentido de
+# marcha. avance_m: m desde pose_inicial_rebase (recta_inferior) o desde la entrada de la recta superior (x = +1,5) hasta el
+# centro del cubo; "minimo" | "centro" | "maximo" se resuelven con ventana_obstaculo() y la rampa vigente.
+escenarios_rebase:
+  pose_inicial: {x: -1.2, y: -1.0, yaw: 0.0}      # pose de arranque de los 3 mundos (pista_ovalada*.sdf)
+  pose_inicial_rebase: {x: -1.45, y: -1.0, yaw: 0.0}   # arranque de E-xx: inicio de la recta inferior (OT-04d D-10)
+  modelo_obstaculo: "obstaculo"                   # nombre del modelo del cubo en los mundos
+  lado_obstaculo_m: 0.10                          # m, arista del cubo (rv_gazebo/models/obstaculo/model.sdf)
+  obstaculo_fuera: {x: 0.0, y: -6.0}              # sin obstáculo: lejos de la pista y fuera de la vista de la cámara
+  # Ventana geométrica (OT-04c C-02)
+  # m lente–cara cuando el detector pierde el cubo (negativo = la lente ya rebasó el plano de la cara). MEDIDO en los
+  # rebases en recta de la OT-04: -0,05…+0,04, mediana ≈ -0,02. La referencia teórica (0,155 m, rayo inferior sobre el
+  # suelo) no vale: el cubo tiene 0,10 m de alto y sigue visible hasta más cerca.
+  dist_perdida_cubo_m: -0.02
+  margen_curva_m: 0.10                            # m entre el final del rebase y la entrada de la curva
+  dist_min_inicio_m: 1.30                         # m lente–cara mínimos al empezar (OT-04d: medido para holgura >= 2 cm)
+  escenarios:
+    - {id: "E-01", tramo: recta_inferior, avance_m: "centro", lateral_m:  0.00}     # caso base (video)
+    - {id: "E-02", tramo: recta_inferior, avance_m: "minimo", lateral_m:  0.00}     # arranque cercano
+    - {id: "E-03", tramo: recta_inferior, avance_m: "maximo", lateral_m:  0.00}     # reincorporación justa antes de la curva
+    - {id: "E-04", tramo: recta_inferior, avance_m: "centro", lateral_m:  0.05}     # derecha => pasa por la izquierda
+    - {id: "E-05", tramo: recta_inferior, avance_m: "centro", lateral_m: -0.05}     # izquierda => pasa por la derecha
+    - {id: "E-06", tramo: recta_superior, avance_m: "maximo",     lateral_m:  0.00}     # sentido contrario, tras curva
+    - {id: "E-07", tramo: recta_superior, avance_m: "maximo",     lateral_m:  0.05}     # lado de paso tras curva (D-09)
+    # 0,1875 = 0,2875 (borde interior de la línea) − 0,05 (semicubo) − 0,05 (distancia a la línea, extremo de SU-03)
+    - {id: "E-11", tramo: recta_inferior, avance_m: "centro", lateral_m:  0.1875}   # cubo pegado a la línea derecha
+    - {id: "E-12", tramo: recta_inferior, avance_m: "centro", lateral_m: -0.1875}   # cubo pegado a la línea izquierda
+    - {id: "E-08", tramo: curva, phi_deg: 30.0, lateral_m: 0.00, limitacion: true}  # D-05: no cuenta para CA-12
+    - {id: "E-09", tramo: curva, phi_deg: 60.0, lateral_m: 0.00, limitacion: true}
+    - {id: "E-10", tramo: curva, phi_deg: 90.0, lateral_m: 0.00, limitacion: true}

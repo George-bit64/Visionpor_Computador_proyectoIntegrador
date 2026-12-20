@@ -234,3 +234,52 @@ def test_p12_contraste_fuera_de_rango(valor):
     p = cargar_parametros()
     with pytest.raises(ValueError):
         dataclasses.replace(p, otsu_contraste_min=valor)
+
+
+# --- OT-04 T1 (AUD-OT02b H-10): tolerancia asimétrica del par de líneas -------------------------------------------
+DESPLAZ_CURVA_FRAC = 0.1         # desplazamiento lateral del centro del carril en P-13, fracción del semiancho
+TOL_E_GEOM = 0.05                # |e − e_geom| máximo en P-13
+RAZON_EN_CURVA = 1.30            # separación/esperada del par en la franja media de la curva R = 1 m (P-13)
+RAZON_MUY_CERCA = 0.60           # separación/esperada que debe rechazarse por estrecha (P-14)
+RAZON_MUY_LEJOS = 1.70           # separación/esperada que debe rechazarse por ancha (P-15)
+
+
+def imagen_carril_razon(p, razon, desplazamiento_frac=0.0):
+    """Imagen BGR negra con un par de líneas cuya separación es ``razon`` × la esperada EN CADA FRANJA.
+
+    Entradas: parámetros, razón separación/esperada (adimensional) y desplazamiento del centro como fracción del
+    semiancho esperado. Salida: imagen uint8 (ALTO, ANCHO, 3). Cada franja se dibuja con su propia geometría pinhole.
+    """
+    sup, inf = vc.limites_roi(ALTO, p)
+    img = np.zeros((ALTO, ANCHO, 3), np.uint8)
+    for ini, fin in vc.limites_franjas(inf - sup, p.n_franjas):
+        carril, linea = vc.geometria_franja(sup + (ini + fin) / 2, ANCHO, ALTO, p)
+        centro = ANCHO / 2 + desplazamiento_frac * carril / 2
+        semi_linea = max(1, int(round(linea / 2)))
+        for signo in (-1, 1):
+            x = int(round(centro + signo * razon * carril / 2))
+            img[sup + ini:sup + fin, x - semi_linea:x + semi_linea] = BLANCO
+    return img
+
+
+def test_p13_par_ancho_de_curva_es_aceptado_en_las_3_franjas():
+    p = cargar_parametros()
+    r = vc.procesar_cuadro(imagen_carril_razon(p, RAZON_EN_CURVA, DESPLAZ_CURVA_FRAC), None, p)
+    assert r.pista_valida
+    assert all(izq is not None and der is not None for izq, der in r.lineas_por_franja)
+    assert abs(r.error + DESPLAZ_CURVA_FRAC) <= TOL_E_GEOM      # e_geom = −desplazamiento del carril / semiancho
+
+
+@pytest.mark.parametrize("razon", (RAZON_MUY_CERCA, RAZON_MUY_LEJOS))
+def test_p14_p15_par_fuera_de_rango_se_rechaza(razon):
+    p = cargar_parametros()
+    r = vc.procesar_cuadro(imagen_carril_razon(p, razon), None, p)
+    assert all(izq is None or der is None for izq, der in r.lineas_por_franja)    # respaldo de una línea, sin par
+
+
+@pytest.mark.parametrize("cambios", ({"sep_par_min_frac": 1.0}, {"sep_par_min_frac": 1.2}, {"sep_par_max_frac": 1.0},
+                                     {"sep_par_max_frac": 0.9}, {"sep_par_min_frac": 0.0}))
+def test_p16_sep_par_invalida(cambios):
+    p = cargar_parametros()
+    with pytest.raises(ValueError):
+        dataclasses.replace(p, **cambios)

@@ -1,4 +1,4 @@
-# Parámetros de la batería de precisión de percepción (OT-02b C-03, AUD-OT02 H-03 y H-04).
+# Parámetros de la batería de precisión de percepción (OT-02b C-03, AUD-OT02 H-03 y H-04; OT-04 T4-2).
 # Todos los valores de medir_precision_percepcion.py salen de este archivo (cero números mágicos en el código).
 # Geometría de la pista: rv_gazebo/config/pista.yaml. Recorrido ANTIHORARIO: el vehículo nace en (-1,2; -1,0) con
 # rumbo +x sobre la recta inferior; los centros de las curvas (±1,5; 0) quedan a su IZQUIERDA ⇒ curvas a la izquierda
@@ -11,6 +11,7 @@ herramienta:
   # Tópicos (percepción) y verdad del simulador (SOLO referencia de medición)
   topico_error: "/rv/error_lateral"
   topico_pista_valida: "/rv/pista_valida"
+  topico_imagen: "/camera/image_raw"     # para contar las franjas con par (OT-04 T4-2); mismo módulo que el nodo
   topico_verdad: "/verdad/odometria"
   # Medición
   espera_s: 1.5                          # s entre set_pose y el inicio de la ventana (el vehículo se asienta)
@@ -28,7 +29,8 @@ herramienta:
     recta_mae_max: 0.05                  # CA-P1: MAE |e - e_ref| en rectas
     recta_spearman_min: 1.0              # CA-P1: e monótona en d
     yaw_error_max: 0.10                  # CA-P2: |e - e_ref| con guiñada
-    curva_error_max: 0.15                # CA-P3: |e - e_ref| en curva
+    curva_error_max: 0.10                # CA-P3 (CA-06): |e - e_ref_exacta| en curva
+    curva_franjas_par_min_pct: 90.0      # CA-P5 (CA-06): % mínimo de franjas con par de líneas en curva (H-10)
     curva_validas_min_pct: 95.0          # CA-P3: % de cuadros con pista válida en curva
     sp_validas_max_pct: 5.0              # CA-P4: % máximo de válidas falsas sin pista (>= 95 % inválidas)
   # Poses. tramo: recta | curva | sin_pista. d_m: desplazamiento con signo (+ = a la derecha del eje).

@@ -1,0 +1,28 @@
+# Parámetros de la calibración del detector de obstáculo (OT-04 T4-3). Todos los valores de calibrar_obstaculo.py salen de aquí.
+# Se ejecuta con el vehículo QUIETO: lanzar solo simulación + nodo_percepcion + nodo_obstaculo (sin nodo_control).
+herramienta:
+  # Simulador
+  nombre_mundo_gz: "pista_ovalada"       # nombre del <world> en los 3 mundos
+  modelo_vehiculo: "rv"                  # instancia del vehículo en el mundo
+  modelo_obstaculo: "obstaculo"          # instancia del cubo en el mundo
+  timeout_servicio_ms: 2000              # ms de espera de la respuesta de set_pose
+  z_modelo_m: 0.0                        # m, altura de los modelos en el mundo
+  # Tópico
+  topico_obstaculo: "/rv/obstaculo"
+  # Geometría
+  pose_vehiculo: {x: -1.2, y: -1.0, yaw: 0.0}   # pose de arranque del mundo, recta inferior sobre el eje
+  avance_lente_m: 0.09                   # m, x de la lente respecto del origen del modelo (model.sdf)
+  lado_obstaculo_m: 0.10                 # m, arista del cubo (rv_gazebo/models/obstaculo/model.sdf)
+  # Barrido: distancias lente–cara y desplazamientos laterales del cubo (+ = a la derecha del vehículo)
+  distancia_min_m: 0.3
+  distancia_max_m: 2.5
+  distancia_paso_m: 0.1
+  laterales_m: [0.0, 0.05, -0.05]
+  # Medición
+  espera_s: 1.0                          # s entre set_pose y el inicio de la ventana (el nodo recibe cuadros nuevos)
+  ventana_s: 2.0                         # s de registro por posición
+  muestras_min: 10                       # cuadros mínimos por posición
+  # Criterios y puntos de interés
+  deteccion_fiable_pct: 90.0             # CA-11: % mínimo para considerar fiable una posición
+  distancias_referencia_m: [1.5, 0.55]   # m: área a 1,5 m ⇒ area_inicio_rebase; a 0,55 m ⇒ area_paso_min
+  directorio_salida: "/rv/docker/salida"

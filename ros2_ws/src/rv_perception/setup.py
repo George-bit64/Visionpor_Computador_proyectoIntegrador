@@ -25,6 +25,7 @@ setup(
             "visor_camara = rv_perception.visor_camara:main",
             "nodo_percepcion = rv_perception.nodo_percepcion:main",
             "capturar_cuadro = rv_perception.capturar_cuadro:main",
+            "nodo_obstaculo = rv_perception.nodo_obstaculo:main",
         ],
     },
 )
